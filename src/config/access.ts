@@ -6,6 +6,7 @@ export const accessMenus = [
   'settings',
   'audit',
   'users',
+  'pvRequests', 'pvLists', 'pvPayments', 'pvApprovals',
 ] as const;
 export type WorkspaceId = (typeof workspaceIds)[number];
 export type AccessMenu = (typeof accessMenus)[number];

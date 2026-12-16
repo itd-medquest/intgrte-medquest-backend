@@ -4,6 +4,7 @@ import { startupFailure } from './utils/startup-error.js';
 let handler: RequestListener | undefined;
 let closeDatabase: (() => Promise<void>) | undefined;
 let stopWorker: (() => Promise<void>) | undefined;
+let stopPurchaseWorker: (() => Promise<void>) | undefined;
 let drainEmails: (() => Promise<void>) | undefined;
 let stopping = false;
 const server = createServer((req, res) => {
@@ -19,6 +20,7 @@ async function stop() {
   handler = undefined;
   const closed = new Promise<void>((resolve) => server.close(() => resolve()));
   await stopWorker?.();
+  await stopPurchaseWorker?.();
   await closed;
   await drainEmails?.();
   await closeDatabase?.();
@@ -44,6 +46,10 @@ try {
   if (config.RUN_WORKER === 'true') {
     const { startWorker } = await import('./services/worker.service.js');
     stopWorker = startWorker();
+  }
+  if (config.RUN_PV_WORKER === 'true') {
+    const { startPurchaseWorker } = await import('./services/pv-purchase-delivery.service.js');
+    stopPurchaseWorker = startPurchaseWorker();
   }
   handler = app;
   process.once('SIGINT', stop);

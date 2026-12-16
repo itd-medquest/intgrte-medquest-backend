@@ -1,0 +1,128 @@
+import { approvalTitleInput } from '../validations/pv-workflow.validation.js';
+import {
+  purchaseSaveInput,
+  purchaseRetryInput,
+  purchaseMasterQuery,
+} from '../validations/pv-purchase.validation.js';
+import { Router } from 'express';
+import { rateLimit } from 'express-rate-limit';
+import * as pv from '../controllers/payment-voucher.controller.js';
+import { uploadVendorInvoice } from '../middlewares/payment-voucher-upload.js';
+import { admin, requireMenu } from '../middlewares/authorize.js';
+import { validate } from '../middlewares/validate.js';
+import { readVendorInvoiceBody } from '../validations/payment-voucher.validation.js';
+import {
+  savePVInput,
+  decisionPVInput,
+  savePVListInput,
+  completePVInput,
+  pvAssignmentInput,
+  pvParams,
+} from '../validations/pv-workflow.validation.js';
+export const paymentVoucherRouter = Router();
+paymentVoucherRouter.get(
+  '/purchase-masters',
+  requireMenu('recap.pvApprovals'),
+  validate({ query: purchaseMasterQuery }),
+  pv.purchaseMasters,
+);
+paymentVoucherRouter.patch(
+  '/vouchers/:id/purchase',
+  requireMenu('recap.pvApprovals'),
+  validate({ params: pvParams, body: purchaseSaveInput }),
+  pv.savePurchase,
+);
+paymentVoucherRouter.post(
+  '/vouchers/:id/purchase/retry',
+  requireMenu('recap.pvApprovals'),
+  validate({ params: pvParams, body: purchaseRetryInput }),
+  pv.retryPurchase,
+);
+paymentVoucherRouter.get(
+  '/state',
+  requireMenu('recap.pvRequests', 'recap.pvLists', 'recap.pvPayments', 'recap.pvApprovals'),
+  pv.snapshot,
+);
+paymentVoucherRouter.get('/assignments/:id', admin, validate({ params: pvParams }), pv.assignments);
+paymentVoucherRouter.put(
+  '/assignments/:id',
+  admin,
+  validate({ params: pvParams, body: pvAssignmentInput }),
+  pv.saveAssignment,
+);
+const readLimit = rateLimit({
+  windowMs: 60000,
+  limit: 12,
+  keyGenerator: (req) => req.actor.id,
+  message: { error: 'Terlalu banyak pembacaan dokumen. Coba kembali satu menit lagi.' },
+});
+paymentVoucherRouter.post(
+  '/read-invoice',
+  requireMenu('recap.pvRequests'),
+  readLimit,
+  uploadVendorInvoice,
+  validate({ body: readVendorInvoiceBody }),
+  pv.readInvoice,
+);
+paymentVoucherRouter.post(
+  '/payment-proof',
+  requireMenu('recap.pvPayments'),
+  uploadVendorInvoice,
+  validate({ body: readVendorInvoiceBody }),
+  pv.uploadProof,
+);
+paymentVoucherRouter.get(
+  '/files/:id',
+  requireMenu('recap.pvRequests', 'recap.pvLists', 'recap.pvPayments', 'recap.pvApprovals'),
+  validate({ params: pvParams }),
+  pv.download,
+);
+paymentVoucherRouter.post(
+  '/vouchers',
+  requireMenu('recap.pvRequests'),
+  validate({ body: savePVInput }),
+  pv.create,
+);
+paymentVoucherRouter.patch(
+  '/vouchers/:id',
+  requireMenu('recap.pvRequests'),
+  validate({ params: pvParams, body: savePVInput }),
+  pv.update,
+);
+paymentVoucherRouter.post(
+  '/vouchers/:id/decision',
+  requireMenu('recap.pvApprovals'),
+  validate({ params: pvParams, body: decisionPVInput }),
+  pv.decideVoucher,
+);
+paymentVoucherRouter.post(
+  '/lists',
+  requireMenu('recap.pvLists'),
+  validate({ body: savePVListInput }),
+  pv.createList,
+);
+paymentVoucherRouter.post(
+  '/lists/:id/decision',
+  requireMenu('recap.pvApprovals'),
+  validate({ params: pvParams, body: decisionPVInput }),
+  pv.decideList,
+);
+paymentVoucherRouter.post(
+  '/lists/:id/complete',
+  requireMenu('recap.pvPayments'),
+  validate({ params: pvParams, body: completePVInput }),
+  pv.complete,
+);
+
+paymentVoucherRouter.patch(
+  '/vouchers/:id/approval-title',
+  requireMenu('recap.pvRequests', 'recap.pvApprovals'),
+  validate({ params: pvParams, body: approvalTitleInput }),
+  pv.updateVoucherTitle,
+);
+paymentVoucherRouter.patch(
+  '/lists/:id/approval-title',
+  requireMenu('recap.pvApprovals'),
+  validate({ params: pvParams, body: approvalTitleInput }),
+  pv.updateListTitle,
+);

@@ -7,6 +7,7 @@ import { deleteForUser } from '../repositories/session.repository.js';
 import { withTransaction, type DbTransaction } from '../repositories/unit-of-work.repository.js';
 import * as users from '../repositories/user.repository.js';
 import * as policies from '../repositories/user-access.repository.js';
+import * as pv from '../repositories/payment-vouchers.repository.js';
 import { roleAccess } from '../config/access.js';
 import { accessSnapshot, grantsForRole } from './access.service.js';
 import { HttpError } from '../utils/http-error.js';
@@ -121,7 +122,10 @@ async function lockManagedUser(id: string, actorId: string, tx: DbTransaction) {
 export async function deleteUser(id: string, actorId: string) {
   if (id === actorId) throw new HttpError(409, 'Akun sendiri tidak dapat dihapus.');
   await withTransaction(async (tx) => {
+    await pv.lock(tx);
     const target = await lockManagedUser(id, actorId, tx);
+    if (await pv.hasUserHistory(id, tx))
+      throw new HttpError(409, 'Pengguna memiliki riwayat Payment Voucher. Nonaktifkan akun agar riwayat tetap tersimpan.');
     if (await hasUploadsByUser(id, tx))
       throw new HttpError(
         409,

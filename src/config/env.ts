@@ -16,6 +16,7 @@ export const config = z
     DATABASE_SSL: z.enum(['true', 'false']).default('false'),
     INTEGRATION_MODE: z.enum(['simulation', 'live']).default('simulation'),
     RUN_WORKER: z.string().default('true'),
+    RUN_PV_WORKER: z.enum(['true', 'false']).default('true'),
     IMPORT_PACKAGE_TAX_POLICY: z.enum(['blocked', 'proportional']).default('blocked'),
     ENCRYPTION_KEY: z.string().optional(),
     RESEND_API_KEY: z.string().default(''),

@@ -10,6 +10,8 @@ import {
   accurateMappings,
   receiptAccountMappings,
   integrationConfigs,
+  pvDocuments,
+  pvFiles,
 } from '../db/schema/index.js';
 import { companyConnectionId } from '../utils/company-connection.js';
 import type { DbExecutor } from './unit-of-work.repository.js';
@@ -64,6 +66,8 @@ export function listManaged(context: DbExecutor = db) {
         or ${importBatches.submittedBy} is not null))`);
   const deletedUploads = sql`exists (select 1 from ${importBatches}
     where ${importBatches.branchId} = ${branches.id} and ${importBatches.status} = 'DELETED')`;
+  references.push(sql`exists (select 1 from ${pvDocuments} where ${pvDocuments.companyId} = ${branches.id})`);
+  references.push(sql`exists (select 1 from ${pvFiles} where ${pvFiles.companyId} = ${branches.id})`);
   return context
     .select({
       ...getTableColumns(branches),

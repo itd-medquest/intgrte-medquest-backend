@@ -1,4 +1,6 @@
 import { Router } from 'express';
+import * as profile from '../controllers/profile.controller.js';
+import { updateProfileInput } from '../validations/profile.validation.js';
 import * as dashboard from '../controllers/dashboard.controller.js';
 import * as settings from '../controllers/settings.controller.js';
 import * as system from '../controllers/system.controller.js';
@@ -13,6 +15,7 @@ import { settingsRouter } from './settings.routes.js';
 import { usersRouter } from './users.routes.js';
 import { accurateRouter } from './accurate.routes.js';
 import { receiptsRouter } from './receipts.routes.js';
+import { paymentVoucherRouter } from './payment-voucher.routes.js';
 import { auditPageQuerySchema } from '../validations/audit.validation.js';
 import * as companies from '../controllers/companies.controller.js';
 import {
@@ -24,6 +27,8 @@ import {
 
 export const apiRouter = Router();
 apiRouter.get('/me', system.me);
+apiRouter.get('/profile', profile.get);
+apiRouter.patch('/profile', validate({body:updateProfileInput}), profile.update);
 apiRouter.get(
   '/branches',
   requireMenu(
@@ -81,3 +86,4 @@ apiRouter.use('/users', admin, usersRouter);
 apiRouter.use('/settings', requireMenu('recap.settings', 'command.settings'), settingsRouter);
 apiRouter.use('/accurate', accurateRouter);
 apiRouter.use('/receipts', receiptsRouter);
+apiRouter.use('/payment-vouchers', paymentVoucherRouter);

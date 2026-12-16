@@ -5,6 +5,8 @@ export type Actor = {
   email: string;
   role: string;
   active: boolean;
+  employeeCode?: string | null;
+  image?: string | null;
   access?: WorkspaceGrant[];
   accessVersion?: number;
 };
