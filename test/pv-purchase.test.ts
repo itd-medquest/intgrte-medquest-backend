@@ -570,7 +570,7 @@ test('Checked by can add/remove rows and edit signed expenses; PV totals update 
     updated.descriptionRows!.recorded.map((row) => row.id),
     ['a', 'vat', 'new-pph', 'new-service'],
   );
-  assert.match(updated.history.at(-1)!.note!, /2\.170\.000.*1\.980\.000/);
+  assert.match(updated.history.at(-1)!.note!, /Total PV Rp 2\.170\.000 menjadi Rp 1\.980\.000/);
   await ok(
     await request(path, 'checker', 'PATCH', {
       ...input,

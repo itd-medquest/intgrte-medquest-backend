@@ -728,7 +728,9 @@ test('adding a Finance item verifies and saves its mapping atomically; deleting 
     fixture.candidate.accurateSelection?.customer,
   );
   assert.equal(candidate.accountingReviewedAt, undefined);
-  assert.equal(candidate.total, fixture.candidate.total);
+  assert.equal(candidate.difference?.source.total, fixture.candidate.total);
+  assert.equal(candidate.total, fixture.candidate.total + input.unitPrice);
+  assert.deepEqual(candidate.payments, fixture.candidate.payments);
   const log = (
     await db.select().from(schema.auditLogs).where(eq(schema.auditLogs.entityId, fixture.rowId))
   ).find((row) => row.action === 'accurate.mapping.select');
@@ -780,6 +782,27 @@ test('simulation preview exposes the saved Accurate destination and mappings wit
     });
     assert.equal(restored.status, 200);
   }
+});
+
+test('confirmed PDF difference sends the corrected amount and keeps the original payment', async () => {
+  const { batchId, rowId, candidate } = await batchFixture('LIVE-DIFFERENCE');
+  candidate.items[0].unitPrice -= 10000;
+  await db.update(schema.importRows).set({ candidate }).where(eq(schema.importRows.id, rowId));
+  const endpoint = '/imports/' + batchId + '/submit';
+  const body = { version: 1, rowIds: [rowId], accountingReviewed: true };
+  assert.equal((await request(endpoint, 'finance', 'POST', body)).status, 422);
+  const response = await request(endpoint, 'finance', 'POST', {
+    ...body,
+    acceptedDifferences: [rowId],
+  });
+  assert.equal(response.status, 200, await response.clone().text());
+  await processOne();
+  const row = (await imports.getImport(batchId)).rows[0];
+  assert.equal(row.syncStatus, 'SYNCED');
+  assert.equal(row.candidate.difference?.excess, 10000);
+  assert.deepEqual(row.candidate.payments, candidate.payments);
+  assert.equal(lastPayload.get('detailItem[0].unitPrice'), '189000');
+  assert.equal(lastPayload.has('bankNo'), false);
 });
 
 // Run after HTTP/file cleanup hooks, including when an earlier teardown failed.

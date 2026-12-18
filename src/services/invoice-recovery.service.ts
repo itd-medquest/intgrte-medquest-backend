@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util';
+import { prepareReviewedInvoice } from './import-difference.service.js';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import * as recovery from '../repositories/invoice-recovery.repository.js';
@@ -50,7 +52,13 @@ export async function createInvoiceRecovery(
       batchId,
       fileId,
       position: row.position,
-      candidate: { ...row.candidate, accountingReviewedAt: undefined, reviewException: undefined },
+      candidate: {
+        ...row.candidate,
+        ...row.candidate.difference?.source,
+        difference: undefined,
+        accountingReviewedAt: undefined,
+        reviewException: undefined,
+      },
       status: 'REVIEW',
     },
     tx,
@@ -68,6 +76,7 @@ export async function submitInvoiceRecovery(
   ids: string[],
   actorId: string,
   validate: (candidate: ImportCandidate) => string[],
+  acceptedDifferences: string[],
 ) {
   const before = await recovery.forBatch(batchId);
   const previous = before && (await accurate.delivery(before.invoiceId));
@@ -113,7 +122,7 @@ export async function submitInvoiceRecovery(
     if (candidates.length !== 1 || ids.length !== 1 || candidates[0].id !== ids[0])
       throw new HttpError(409, 'Pilih faktur pemulihan yang sesuai.');
     const row = candidates[0],
-      candidate = row.candidate;
+      candidate = await prepareReviewedInvoice(row, version, actorId, acceptedDifferences, tx);
     const destination = await accurate.destination(batch.branchId, tx);
     const errors = [...validate(candidate), ...liveInvoiceErrors(candidate, destination)];
     if (!candidate.accountingReviewedAt)
@@ -123,16 +132,20 @@ export async function submitInvoiceRecovery(
     if (
       candidate.sourceId !== invoice.sourceId ||
       (candidate.sourceInvoiceNumber || candidate.number) !== delivery.requestedNumber ||
-      candidate.total !== invoice.total ||
-      candidate.totalPaid + candidate.outstanding !== invoice.total
+      !isDeepStrictEqual(candidate.payments, invoice.payments) ||
+      (candidate.sourceFormat !== 'PDF' && candidate.total !== invoice.total)
     )
-      errors.push('Identitas dan total sumber faktur pemulihan tidak boleh diubah.');
+      errors.push('Identitas dan pembayaran sumber faktur pemulihan harus tetap sesuai.');
     if (errors.length || !destination)
       throw new HttpError(422, errors.join(' ') || 'Tujuan Accurate belum tersedia.');
     const nextVersion = invoice.version + 1;
     await invoices.updateById(
       {
         items: candidate.items,
+        total: candidate.total,
+        outstanding: candidate.outstanding,
+        paymentStatus:
+          candidate.outstanding === 0 ? 'PAID' : candidate.totalPaid > 0 ? 'PARTIAL' : 'UNPAID',
         discount: candidate.discount,
         tax: candidate.tax,
         businessStatus: candidate.businessStatus,
@@ -149,6 +162,7 @@ export async function submitInvoiceRecovery(
       invoice.id,
       {
         sourceVersion: nextVersion,
+        expectedTotal: candidate.total,
         payload: buildAccuratePayload(candidate, destination),
         status: 'PENDING',
         attemptedAt: null,

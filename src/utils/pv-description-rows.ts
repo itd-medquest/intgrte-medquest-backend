@@ -1,4 +1,4 @@
-import { validAmount, sumAmounts, type Currency } from './pv-currency.js';
+import { amountPrecisionMessage, validAmount, sumAmounts, type Currency } from './pv-currency.js';
 import type { DescriptionRows, InvoiceLine } from '../types/pv-workflow.types.js';
 
 export function seedDescriptionRows(invoices: InvoiceLine[]): DescriptionRows {
@@ -27,9 +27,7 @@ export function descriptionTotal(
     throw new Error('Identitas baris deskripsi ganda. Muat ulang formulir.');
   for (const line of lines) {
     if (line.amount !== null && !validAmount(line.amount, currency))
-      throw new Error(
-        'Periksa nominal baris PV. IDR menggunakan rupiah bulat; USD, EUR, dan GBP maksimal dua desimal.',
-      );
+      throw new Error(`Periksa nominal baris PV. ${amountPrecisionMessage}`);
     if (submit && (line.amount ?? 0) !== 0 && !line.description.trim())
       throw new Error('Lengkapi deskripsi pada baris PV yang memiliki nominal.');
   }

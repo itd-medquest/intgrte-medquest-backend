@@ -46,6 +46,42 @@ test('unrecognized benefit headers may block review but never allocate sale tax 
   assert.ok(candidateErrors(candidate).some((error) => error.includes('manfaat paket')));
 });
 
+test('wrapped service package note excludes only the preceding service from sales', () => {
+  for (const extraction of ['text', 'ocr'] as const) {
+    const pages = redemptionPages(false);
+    const page = pages[0];
+    page.extraction = extraction;
+    page.tokens.find((token) => token.y === 510)!.text = 'Cauter largearea,';
+    page.tokens.push({ x: 33, y: 498, text: 'Underarm- Redeemed' });
+    const [candidate] = parsePdfPages(pages);
+    assert.deepEqual(candidateErrors(candidate), []);
+    assert.equal(candidate.items.length, 3);
+    assert.equal(candidate.items[2].redemptionNote, 'Cauter largearea, Underarm- Redeemed');
+    assert.equal(candidate.items[2].redeemed, true);
+    assert.deepEqual(candidate.items.map((item) => item.discount), [0, 765766, 0]);
+    assert.deepEqual(candidate.items.map((item) => item.tax), [0, 14865, 0]);
+  }
+});
+
+test('a wrapped note cannot redeem an unrelated item or cross a price or quantity', () => {
+  for (const extra of ['Different service,', 'price', 'quantity', 'intervening text']) {
+    const pages = redemptionPages(false);
+    const tokens = pages[0].tokens;
+    tokens.find((token) => token.y === 510)!.text =
+      extra === 'Different service,' ? extra : 'Cauter Large Area,';
+    if (extra === 'price') tokens.push({ x: 233, y: 501, text: '100.000' });
+    if (extra === 'intervening text') tokens.push({ x: 33, y: 501, text: 'Other service' });
+    tokens.push({
+      x: 33,
+      y: 490,
+      text: extra === 'quantity' ? 'Other(1)- Redeemed' : 'Other- Redeemed',
+    });
+    const [candidate] = parsePdfPages(pages);
+    assert.ok(candidate.errors.some((error) => error.includes('Penanda Redeemed')));
+    assert.ok(!candidate.items.some((item) => item.redeemed));
+  }
+});
+
 function receipt(subtotal = 245000, tax = 26950, merged = true) {
   const total = subtotal + tax;
   const rp = (value: number) => new Intl.NumberFormat('id-ID').format(value);

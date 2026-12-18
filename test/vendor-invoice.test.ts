@@ -93,8 +93,12 @@ for (const [currency, symbol] of [
   ['USD', '$'],
   ['EUR', '€'],
   ['GBP', '£'],
+  ['CNY', 'CNY'],
+  ['CNY', 'RMB'],
+  ['CNY', 'CN¥'],
+  ['CNY', '￥'],
 ] as const)
-  test(`foreign ${currency} invoice keeps each item and two-decimal amounts without converting or rounding to IDR`, () => {
+  test(`foreign ${currency} (${symbol}) invoice keeps each item and two-decimal amounts without converting or rounding to IDR`, () => {
     const page = example();
     page.tokens = page.tokens.map((item) => ({
       ...item,
@@ -105,6 +109,7 @@ for (const [currency, symbol] of [
     }));
     const [invoice] = parseVendorInvoices([page]);
     assert.equal(invoice.currency, currency);
+    if (symbol === '￥') assert.ok(invoice.reading.warnings.some((warning) => warning.includes('yuan atau yen')));
     assert.equal(invoice.subtotal, 212.1);
     assert.equal(invoice.tax, 0);
     assert.deepEqual(

@@ -1,5 +1,5 @@
 import { vendorCurrency } from './vendor-currency.js';
-import { roundAmount, sumAmounts } from '../pv-currency.js';
+import { currencyPrefix, roundAmount, sumAmounts } from '../pv-currency.js';
 import type { VendorInvoice } from '../../types/payment-voucher.types.js';
 import type { PdfPage } from './pdf.js';
 import { vendorPaymentAccounts } from './vendor-payment-accounts.js';
@@ -166,7 +166,7 @@ function parseGroup(pages: PdfPage[]): VendorInvoice {
       priority = 1;
     } else if (!sub && !/\b(?:total paid|total qty|total quantity|total pajak)\b/i.test(row.text)) {
       const simple = row.text.match(
-        /\btotal\b\s*:?\s*((?:Rp\.?\s*|(?:IDR|USD|EUR|GBP|US\$|[$\u20ac\u00a3])\s*)?\d[\d.,]*(?:\s*(?:IDR|USD|EUR|GBP|Rp|[$\u20ac\u00a3]))?)\s*$/i,
+        /\btotal\b\s*:?\s*((?:Rp\.?\s*|(?:IDR|USD|EUR|GBP|CNY|RMB|CN[¥￥]|US\$|[$\u20ac\u00a3¥￥])\s*)?\d[\d.,]*(?:\s*(?:IDR|USD|EUR|GBP|CNY|RMB|CN[¥￥]|Rp|[$\u20ac\u00a3¥￥]))?)\s*$/i,
       );
       if (simple) {
         amount = vendorAmount(simple[1]);
@@ -194,7 +194,7 @@ function parseGroup(pages: PdfPage[]): VendorInvoice {
     );
     if (withholding !== undefined) {
       const rupiah = (value: number) =>
-        (currency === 'IDR' ? 'Rp' : currency) +
+        currencyPrefix(currency) +
         ' ' +
         new Intl.NumberFormat('id-ID', { maximumFractionDigits: 2 }).format(value);
       warnings.push(

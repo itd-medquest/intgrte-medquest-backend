@@ -1,4 +1,4 @@
-import { currencies, currencyOf, validAmount } from '../utils/pv-currency.js';
+import { amountPrecisionMessage, currencies, currencyOf, validAmount } from '../utils/pv-currency.js';
 import { purchaseHeader } from './pv-purchase.validation.js';
 import { z } from 'zod';
 import { createInsertSchema } from 'drizzle-zod';
@@ -131,7 +131,7 @@ export const savePVInput = createInsertSchema(pvDocuments)
         ctx.addIssue({
           code: 'custom',
           path,
-          message: 'IDR menggunakan rupiah bulat; USD, EUR, dan GBP maksimal dua desimal.',
+          message: amountPrecisionMessage,
         });
     };
     value.invoices.forEach((line, index) => {

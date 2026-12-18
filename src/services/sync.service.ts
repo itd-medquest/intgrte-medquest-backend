@@ -1,3 +1,4 @@
+import { sourceCandidates } from '../repositories/receipts.repository.js';
 import { lockActorAccess } from './access.service.js';
 import { randomUUID } from 'node:crypto';
 import { type Invoice } from '../db/schema/index.js';
@@ -59,7 +60,39 @@ export async function enqueueWithTransaction(
   );
   return { id, status: 'QUEUED' };
 }
+export async function validateStoredInvoice(
+  invoice: Invoice,
+  requireLegacyMapping: boolean,
+  tx?: DbTransaction,
+) {
+  const paid = invoice.payments.reduce((sum, p) => sum + p.amount, 0);
+  const excess = paid - invoice.total;
+  if (excess > 0 && invoice.outstanding === 0) {
+    const sources = await sourceCandidates(invoice.id, tx);
+    if (
+      sources.some(
+        ({ candidate: c }) =>
+          c.sourceFormat === 'PDF' &&
+          c.difference?.acceptedAt &&
+          c.difference.acceptedBy &&
+          c.difference.excess === excess &&
+          c.total === invoice.total &&
+          c.totalPaid === paid &&
+          c.sourceId === invoice.sourceId,
+      )
+    )
+      return validateAmountsAndStatus(invoice, requireLegacyMapping, excess);
+  }
+  return validateInvoice(invoice, requireLegacyMapping);
+}
 export function validateInvoice(invoice: Invoice, requireLegacyMapping = true) {
+  return validateAmountsAndStatus(invoice, requireLegacyMapping, 0);
+}
+function validateAmountsAndStatus(
+  invoice: Invoice,
+  requireLegacyMapping: boolean,
+  acceptedExcess: number,
+) {
   if (invoice.syncStatus.startsWith('LOCAL_ONLY') || isLocalOnlyInvoice(invoice))
     throw new HttpError(
       422,
@@ -79,7 +112,8 @@ export function validateInvoice(invoice: Invoice, requireLegacyMapping = true) {
   if (
     itemTotal !== invoice.total ||
     invoice.outstanding < 0 ||
-    invoice.payments.reduce((n, p) => n + p.amount, 0) + invoice.outstanding !== invoice.total
+    invoice.payments.reduce((n, p) => n + p.amount, 0) + invoice.outstanding !==
+      invoice.total + acceptedExcess
   )
     throw new HttpError(422, 'Total item, pembayaran, dan outstanding tidak konsisten.');
   if (new Set(invoice.payments.map((p) => p.id)).size !== invoice.payments.length)
@@ -108,7 +142,7 @@ export async function processOne() {
     const invoice = await invoicesRepository.findById(job.invoiceId);
     if (!invoice) throw new Error('Invoice tidak ditemukan.');
     const delivery = await accurateRepository.delivery(invoice.id);
-    validateInvoice(invoice, !delivery);
+    await validateStoredInvoice(invoice, !delivery);
     const branch = await branchesRepository.findById(invoice.branchId);
     if (!branch?.active) throw new HttpError(422, 'Cabang tidak aktif.');
     const connection = await accurateConnection(undefined, invoice.branchId);

@@ -1,3 +1,5 @@
+import { prepareReviewedInvoice, proposedInvoice } from './import-difference.service.js';
+import { reconcilePdf } from '../utils/import-difference.js';
 import { lockActorAccess } from './access.service.js';
 import {
   exceptionFingerprint,
@@ -31,6 +33,7 @@ import * as invoiceRecovery from '../repositories/invoice-recovery.repository.js
 import { submitInvoiceRecovery, cancelInvoiceRecovery } from './invoice-recovery.service.js';
 import { candidateErrors, candidateHash, emptyCandidate } from '../utils/import-validation.js';
 import { parseExcel } from '../utils/parsers/excel.js';
+import { applyRedemptions, previousPackageItems } from '../utils/import-redemption.js';
 import { parsePdf } from '../utils/parsers/pdf.js';
 import { enqueueWithTransaction } from './sync.service.js';
 import * as accurateRepository from '../repositories/accurate.repository.js';
@@ -78,7 +81,7 @@ async function freezeAccurateDelivery(
       'Nomor faktur sudah memiliki pengiriman aktual. Muat ulang riwayat sebelum melanjutkan.',
     );
 }
-export function reviewErrors(c: ImportCandidate) {
+export function reviewErrors(c: ImportCandidate, reviewAtSubmit = false) {
   const errors = candidateErrors(c);
   if (isLocalOnlyInvoice(c)) {
     if (!c.accountingReviewedAt)
@@ -86,7 +89,7 @@ export function reviewErrors(c: ImportCandidate) {
     if (!['OPEN', 'CLOSED'].includes(c.businessStatus))
       errors.push('Pilih Status Invoices Open atau Closed setelah memeriksa sumber.');
   }
-  if (c.extractionMethod === 'ocr' && !c.accountingReviewedAt)
+  if (c.extractionMethod === 'ocr' && !c.accountingReviewedAt && !reviewAtSubmit)
     errors.push('Hasil OCR harus diperiksa dan dikonfirmasi Accounting sebelum submit.');
   for (const parent of c.packageParents ?? [])
     if (c.items.some((i) => i.id === parent.id))
@@ -369,7 +372,18 @@ export async function getImport(id: string) {
   // The saved destination is needed to inspect existing mappings in every mode.
   // Readiness and delivery still use the explicit live-mode checks below.
   const destination = await accurateRepository.destination(batch.branchId);
-  for (const row of rows) {
+  for (const stored of rows) {
+    const row =
+      batch.status === 'PREVIEW' && !stored.invoiceId
+        ? { ...stored, candidate: await proposedInvoice(stored) }
+        : stored;
+    // The batch checklist and difference modal can complete the review together.
+    // Keep the actual review timestamp empty until consent is recorded in the transaction.
+    const reviewAtSubmit =
+      batch.status === 'PREVIEW' &&
+      !row.invoiceId &&
+      !!row.candidate.difference &&
+      !isLocalOnlyInvoice(row.candidate);
     let status = row.status,
       duplicateInvoiceId = row.duplicateInvoiceId;
     const existing = row.candidate.sourceId
@@ -409,12 +423,12 @@ export async function getImport(id: string) {
       status,
       duplicateInvoiceId,
       errors: [
-        ...reviewErrors(row.candidate),
-        ...(recovery?.status === 'DRAFT' && !row.candidate.accountingReviewedAt
+        ...reviewErrors(row.candidate, reviewAtSubmit),
+        ...(recovery?.status === 'DRAFT' && !row.candidate.accountingReviewedAt && !reviewAtSubmit
           ? ['Selesaikan pemeriksaan draft pemulihan sebelum mengirim ulang.']
           : []),
         ...(connection.mode === 'live' && !row.invoiceId
-          ? liveInvoiceErrors(row.candidate, destination)
+          ? liveInvoiceErrors(row.candidate, destination, reviewAtSubmit)
           : []),
       ],
       syncStatus: row.invoiceId ? existing?.syncStatus : null,
@@ -520,9 +534,10 @@ export async function submitImport(
   version: number,
   ids: string[],
   actorId: string,
+  acceptedDifferences: string[] = [],
 ) {
   if (await invoiceRecovery.forBatch(batchId)) {
-    await submitInvoiceRecovery(batchId, version, ids, actorId, reviewErrors);
+    await submitInvoiceRecovery(batchId, version, ids, actorId, reviewErrors, acceptedDifferences);
     return getImport(batchId);
   }
   await withTransaction(async (tx) => {
@@ -548,7 +563,7 @@ export async function submitImport(
     let queued = 0,
       skipped = 0;
     for (const row of selected) {
-      const c = row.candidate;
+      const c = await prepareReviewedInvoice(row, version, actorId, acceptedDifferences, tx);
       const errors = [
         ...reviewErrors(c),
         ...(connection.mode === 'live' ? liveInvoiceErrors(c, destination) : []),
@@ -1096,6 +1111,64 @@ export async function deleteImportItem(
   return getImport(batchId);
 }
 
+export async function reviewRedemptions(
+  batchId: string,
+  rowId: string,
+  input: { version: number; itemIds: string[]; reason: string },
+  actorId: string,
+) {
+  await withTransaction(async (tx) => {
+    await lockActorAccess(actorId, 'recap.imports', tx);
+    const [batch] = await importBatchesRepository.lockById(batchId, tx);
+    if (!batch || batch.status !== 'PREVIEW' || batch.version !== input.version)
+      throw new HttpError(409, 'Draft berubah atau sudah disubmit. Muat ulang invoice.');
+    const row = await importRowsRepository.findInBatch(rowId, batchId, tx);
+    if (!row || row.status === 'DELETED') throw new HttpError(404, 'Invoice tidak ditemukan.');
+    if (row.invoiceId) throw new HttpError(409, 'Invoice sudah disubmit.');
+    const source = row.candidate;
+    const previous =
+      (source.packageName || source.packageParents?.length) &&
+      !source.packageBeforeRedeem &&
+      source.items.some((item) => item.redeemed)
+        ? previousPackageItems(
+            source.items,
+            rowId,
+            await auditLogsRepository.findByActionAndEntity(
+              'import.redemption.review',
+              batchId,
+              tx,
+            ),
+          )
+        : undefined;
+    const { candidate, resolved } = applyRedemptions(source, input.itemIds, input.reason, previous);
+    await importRowsRepository.updateById({ candidate }, rowId, tx);
+    await importBatchesRepository.updateById({ version: batch.version + 1 }, batchId, tx);
+    await auditLogsRepository.create(
+      {
+        id: randomUUID(),
+        actorId,
+        action: 'import.redemption.review',
+        entityId: batchId,
+        details: {
+          rowId,
+          reason: input.reason,
+          before: row.candidate.items,
+          after: candidate.items,
+          previousReviewedAt: row.candidate.accountingReviewedAt ?? null,
+          resolvedParserErrors: resolved,
+          sourceTotals: {
+            subtotal: candidate.subtotal,
+            tax: candidate.tax,
+            total: candidate.total,
+          },
+        },
+      },
+      tx,
+    );
+  });
+  return getImport(batchId);
+}
+
 export async function correctImportItem(
   batchId: string,
   rowId: string,
@@ -1160,7 +1233,7 @@ export async function correctImportItem(
     };
     candidate.discount = candidate.items.reduce((n, item) => n + item.discount, 0);
     // Source totals, provenance, parser exceptions, IDs and payments remain immutable.
-    // Financial mismatches are returned as validation errors and cannot be submitted.
+    // PDF discrepancies require separate approval at submit.
     await importRowsRepository.updateById({ candidate }, rowId, tx);
     await importBatchesRepository.updateById({ version: batch.version + 1 }, batchId, tx);
     await auditLogsRepository.create(
@@ -1263,7 +1336,7 @@ export async function markImportRowReviewed(
         entityId: batchId,
         details: {
           rowId,
-          hasValidationErrors: reviewErrors(candidate).length > 0,
+          hasValidationErrors: reviewErrors(reconcilePdf(candidate)).length > 0,
           withException: hasCurrentReviewException(candidate),
         },
       },

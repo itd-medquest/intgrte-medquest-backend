@@ -224,6 +224,7 @@ test('currency precision, mixed-invoice rejection and manual funding banks persi
   assert.match((await mixed.json()).error, /berbeda mata uang/);
   for (const [currency, subtotal] of [
     ['USD', 212.123],
+    ['CNY', 212.123],
     ['IDR', 212.1],
   ]) {
     assert.equal(
@@ -342,4 +343,23 @@ test('currency precision, mixed-invoice rejection and manual funding banks persi
   list = (await snapshot()).lists.find((item) => item.id === list.id)!;
   assert.deepEqual(list.fundingBanks, revisedBanks);
   assert.equal(list.version, 2);
+});
+
+test('CNY draft preserves yuan and fen without conversion', async () => {
+  const draft = await create('INV-CURRENCY-CNY', 'pt-a', 'admin', undefined, false);
+  await ok(
+    await request('/payment-vouchers/vouchers/' + draft.id, 'admin', 'PATCH', {
+      ...draft.input,
+      commandId: randomUUID(),
+      expectedVersion: 1,
+      invoices: [{ ...draft.input.invoices[0], currency: 'CNY', subtotal: 1234.56, tax: 0 }],
+      descriptionRows: {
+        recorded: [{ id: 'cny-charge', description: 'Service', amount: 1234.56 }],
+        paid: [],
+      },
+    }),
+  );
+  const saved = (await snapshot()).vouchers.find((doc) => doc.id === draft.id);
+  assert.equal(saved?.currency, 'CNY');
+  assert.equal(saved?.total, 1234.56);
 });

@@ -18,7 +18,7 @@ import {
   resolvedPurchaseLines,
   purchaseRows,
 } from '../utils/pv-purchase.js';
-import { currencyOf } from '../utils/pv-currency.js';
+import { currencyOf, currencyPrefix } from '../utils/pv-currency.js';
 import type { Voucher } from '../types/pv-workflow.types.js';
 import type { PurchaseMaster, SavedPurchaseReview } from '../types/pv-purchase.types.js';
 import type {
@@ -248,7 +248,7 @@ export async function savePurchaseReview(actorId: string, id: string, input: Pur
               'Data Faktur Pembelian Accurate diperiksa dan disimpan',
               fresh.version,
               fresh.total !== updated.total
-                ? `Rincian PV diperbarui. Total PV ${currencyOf(fresh)} ${fresh.total.toLocaleString('id-ID')} menjadi ${currencyOf(updated)} ${updated.total.toLocaleString('id-ID')}.`
+                ? `Rincian PV diperbarui. Total PV ${currencyPrefix(currencyOf(fresh))} ${fresh.total.toLocaleString('id-ID')} menjadi ${currencyPrefix(currencyOf(updated))} ${updated.total.toLocaleString('id-ID')}.`
                 : 'Rincian PV dan Faktur Pembelian telah disesuaikan.',
             ),
           ],

@@ -6,6 +6,7 @@ import * as imports from '../services/import.service.js';
 import {
   addItemBodySchema,
   correctItemBodySchema,
+  redemptionBodySchema,
   listQuerySchema,
   packageReviewBodySchema,
   previewQuerySchema,
@@ -88,7 +89,13 @@ export const review: RequestHandler = async (req, res) => {
 export const submit: RequestHandler = async (req, res) => {
   const body = validated(res, submitBodySchema);
   res.json(
-    await imports.submitImport(String(req.params.id), body.version, body.rowIds, req.actor.id),
+    await imports.submitImport(
+      String(req.params.id),
+      body.version,
+      body.rowIds,
+      req.actor.id,
+      body.acceptedDifferences,
+    ),
   );
 };
 
@@ -176,6 +183,18 @@ export const removeItem: RequestHandler = async (req, res) => {
       String(req.params.rowId),
       String(req.params.itemId),
       body.version,
+      req.actor.id,
+    ),
+  );
+};
+
+export const redemptions: RequestHandler = async (req, res) => {
+  const body = validated(res, redemptionBodySchema);
+  res.json(
+    await imports.reviewRedemptions(
+      String(req.params.id),
+      String(req.params.rowId),
+      body,
       req.actor.id,
     ),
   );

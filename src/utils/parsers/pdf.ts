@@ -37,6 +37,13 @@ function rows(tokens: PdfToken[]) {
   }
   return result.map((r) => ({ ...r, tokens: r.tokens.sort((a, b) => a.x - b.x) }));
 }
+// Zenoti may repeat the service name as the first line of a package note,
+// followed by a comma and a separate line ending in "Redeemed".
+function startsServiceNote(text: string, previousName: string | undefined) {
+  if (!previousName || !text.endsWith(',')) return false;
+  const key = (value: string) => value.replace(/\s+/g, '').toLowerCase();
+  return key(text.slice(0, -1)) === key(previousName);
+}
 function hasUsageBenefitTable(tokens: PdfToken[]) {
   return tokens
     .filter((token) => /\bBenefit\b/i.test(token.text))
@@ -250,7 +257,9 @@ function parseGroup(pages: PdfPage[]): ImportCandidate {
     );
     let noteEnd = rowIndex;
     // Package usage annotations belong to the preceding billed line, never to the next name.
-    if (/^Custom\s*Package\b/i.test(note) && !/\(\d+\)$/.test(note)) {
+    const serviceNote =
+      !nameParts.length && !prices.length && startsServiceNote(note, c.items.at(-1)?.name);
+    if ((/^Custom\s*Package\b/i.test(note) || serviceNote) && !/\(\d+\)$/.test(note)) {
       while (
         !/\bRedeemed\s*[.!]?$/i.test(note) &&
         noteEnd + 1 < itemRows.length &&
@@ -270,6 +279,12 @@ function parseGroup(pages: PdfPage[]): ImportCandidate {
             .join(' '),
         );
         if (/\(\d+\)$/.test(continuation)) break;
+        if (
+          serviceNote &&
+          continuation &&
+          (!/\bRedeemed\s*[.!]?$/i.test(continuation) || /\([\dIl|]+\)/.test(continuation))
+        )
+          break;
         note += ' ' + continuation;
         noteEnd++;
       }

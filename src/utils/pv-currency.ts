@@ -1,6 +1,9 @@
-export const currencies = ['IDR', 'USD', 'EUR', 'GBP'] as const;
+export const currencies = ['IDR', 'USD', 'EUR', 'GBP', 'CNY'] as const;
 export type Currency = (typeof currencies)[number];
 export const currencyOf = (value: { currency?: Currency }): Currency => value.currency ?? 'IDR';
+export const currencyPrefix = (currency: Currency) => (currency === 'IDR' ? 'Rp' : currency);
+export const amountPrecisionMessage =
+  'Nominal rupiah (Rp) harus bulat. USD, EUR, GBP, dan CNY boleh memiliki maksimal dua angka desimal.';
 export const fractionDigits = (currency: Currency) => (currency === 'IDR' ? 0 : 2);
 export const roundAmount = (value: number, currency: Currency = 'IDR') => {
   const factor = currency === 'IDR' ? 1 : 100;

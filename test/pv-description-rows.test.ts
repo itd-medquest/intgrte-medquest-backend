@@ -39,11 +39,14 @@ test('negative PV rows are allowed but still require descriptions on submit, who
   const positive = { id: 'pos', description: 'Jasa', amount: 1000 };
   const negative = { id: 'neg', description: 'PPh', amount: -100 };
   assert.equal(descriptionTotal({ recorded: [positive, negative], paid: [] }, true), 900);
+  assert.throws(
+    () => descriptionTotal({ recorded: [{ ...negative, amount: -1.5 }, positive], paid: [] }, true),
+    /rupiah \(Rp\) harus bulat/,
+  );
   for (const invalid of [
     [{ ...negative, description: '' }, positive],
     [negative],
     [{ ...negative, amount: -2147483648 }],
-    [{ ...negative, amount: -1.5 }, positive],
     [{ ...negative, amount: Number.NaN }, positive],
   ])
     assert.throws(() => descriptionTotal({ recorded: invalid, paid: [] }, true));

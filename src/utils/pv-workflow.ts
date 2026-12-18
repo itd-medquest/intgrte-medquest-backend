@@ -1,5 +1,5 @@
 import { defaultApprovalTitles, voucherJobTitles, approvalJobTitle } from './pv-approval-title.js';
-import { currencyOf, validAmount } from './pv-currency.js';
+import { amountPrecisionMessage, currencyOf, validAmount } from './pv-currency.js';
 import type {
   Approval,
   Person,
@@ -299,7 +299,7 @@ export function createList(
         )
       )
         throw new Error(
-          'Periksa nominal Debit / Credit. IDR menggunakan rupiah bulat; USD, EUR, dan GBP maksimal dua desimal tanpa nilai negatif.',
+          `Periksa nominal Debit / Credit. Nilai tidak boleh negatif. ${amountPrecisionMessage}`,
         );
     }
   const version = (previous?.version ?? 0) + 1;
