@@ -5,7 +5,11 @@ import { candidateErrors } from './import-validation.js';
 import { chargeableItems, isFullRedemption, isLocalOnlyInvoice } from './redemption.js';
 
 export type AccurateDestination = { databaseId: string; targetBranchId: string };
-export function liveInvoiceErrors(candidate: ImportCandidate, destination?: AccurateDestination) {
+export function liveInvoiceErrors(
+  candidate: ImportCandidate,
+  destination?: AccurateDestination,
+  reviewAtSubmit = false,
+) {
   const errors: string[] = [];
   if (isLocalOnlyInvoice(candidate)) {
     if (!candidate.accountingReviewedAt)
@@ -36,7 +40,7 @@ export function liveInvoiceErrors(candidate: ImportCandidate, destination?: Accu
     errors.push(
       'Nomor Invoice No. belum terbaca. Gunakan dokumen yang memuat nomor faktur, bukan hanya nomor receipt.',
     );
-  if (!candidate.accountingReviewedAt)
+  if (!candidate.accountingReviewedAt && !reviewAtSubmit)
     errors.push('Konfirmasikan pemeriksaan setelah melengkapi mapping Accurate.');
   if (!['OPEN', 'CLOSED'].includes(candidate.businessStatus))
     errors.push('Pilih Status Invoices Open atau Closed setelah memeriksa sumber.');

@@ -1,5 +1,6 @@
 import * as receipts from '../repositories/receipts.repository.js';
-import * as users from '../repositories/user.repository.js';
+import { lockActorAccess } from './access.service.js';
+import type { MenuPermission } from '../config/access.js';
 import * as audits from '../repositories/audit-logs.repository.js';
 import type { DbExecutor } from '../repositories/unit-of-work.repository.js';
 import type { accurateReceipts } from '../db/schema/receipts.schema.js';
@@ -21,10 +22,12 @@ export const publicDraft = ({
   mode: isSimulationReceipt(row) ? ('simulation' as const) : ('live' as const),
   number: row.number === pendingReceiptNumber(row.id) ? '' : row.number,
 });
-export async function lockActor(id: string, roles: string[], context: DbExecutor) {
-  const [actor] = await users.lockByIds([id], context);
-  if (!actor?.active || !roles.includes(actor.role))
-    throw new HttpError(403, 'Akses pengguna berubah. Muat ulang halaman.');
+export async function lockActor(
+  id: string,
+  permission: MenuPermission | readonly MenuPermission[],
+  context: DbExecutor,
+) {
+  await lockActorAccess(id, permission, context);
 }
 export function sourceGroups(source: Source) {
   if (source.sourceVersion !== source.deliveredVersion)

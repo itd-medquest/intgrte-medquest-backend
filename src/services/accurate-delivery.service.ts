@@ -1,3 +1,5 @@
+import { lockActorAccess } from './access.service.js';
+import { withTransaction } from '../repositories/unit-of-work.repository.js';
 import type { Invoice } from '../db/schema/index.js';
 import * as repository from '../repositories/accurate.repository.js';
 import { HttpError } from '../utils/http-error.js';
@@ -28,6 +30,7 @@ export function verifyInvoiceDelivery(
 export async function deliverInvoice(
   invoice: Invoice,
   delivery: NonNullable<Awaited<ReturnType<typeof repository.delivery>>>,
+  actorId: string,
 ) {
   if (invoice.version !== delivery.sourceVersion)
     throw new HttpError(
@@ -55,7 +58,10 @@ export async function deliverInvoice(
       422,
       'Request sebelumnya pernah dikirim, tetapi faktur belum ditemukan. Periksa Accurate sebelum pengiriman ulang untuk mencegah duplikasi.',
     );
-  const [claimed] = await repository.claimDelivery(invoice.id);
+  const [claimed] = await withTransaction(async (tx) => {
+    await lockActorAccess(actorId, 'recap.imports', tx);
+    return repository.claimDelivery(invoice.id, tx);
+  });
   if (!claimed)
     throw new HttpError(422, 'Pengiriman invoice sudah pernah dimulai. Periksa hasil di Accurate.');
   return verify(await client.saveInvoice(profile, delivery.payload));

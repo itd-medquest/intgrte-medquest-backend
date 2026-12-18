@@ -113,7 +113,15 @@ export function candidateErrors(c: ImportCandidate) {
         ? 'Subtotal setelah pengurangan redeem + pajak tidak sama dengan total invoice.'
         : 'Subtotal + pajak tidak sama dengan total invoice.',
     );
-  if (c.totalPaid + c.outstanding !== c.total)
+  if (
+    c.totalPaid + c.outstanding !== c.total &&
+    !(
+      c.sourceFormat === 'PDF' &&
+      c.outstanding === 0 &&
+      c.totalPaid > c.total &&
+      c.difference?.excess === c.totalPaid - c.total
+    )
+  )
     errors.push('Total dibayar + outstanding tidak sama dengan total invoice.');
   if (c.payments.reduce((n, p) => n + p.amount, 0) !== c.totalPaid)
     errors.push('Rincian pembayaran tidak sama dengan total dibayar.');

@@ -4,6 +4,8 @@ API and worker for reading Zenoti invoices, managing Finance review, and sending
 
 ## Main Workflow
 
+Super Admin can customize workspace and menu access per user, with roles providing initial packages. See [workspace and menu authorization](docs/user-workspace-access.md). Deployments require additive migration `0006_user_workspace_access.sql` before starting the updated backend.
+
 1. Uploading PDF/Excel files creates drafts and previews; uploading does not queue transactions for delivery.
 2. Finance reviews items, totals, invoice status, and Accurate customer/item mappings.
 3. Submission validates the draft and prepares delivery through the worker.

@@ -1,3 +1,4 @@
+import { lockActorAccess } from './access.service.js';
 import { randomUUID } from 'node:crypto';
 import { create as createAudit } from '../repositories/audit-logs.repository.js';
 import * as invoicesRepository from '../repositories/invoices.repository.js';
@@ -14,6 +15,7 @@ export async function listInvoices(filters: InvoiceFilters, paging: InvoicePagin
 }
 export async function resolveMapping(id: string, actorId: string) {
   await withTransaction(async (tx) => {
+    await lockActorAccess(actorId, 'recap.imports', tx);
     const [invoice] = await invoicesRepository.lockById(id, tx);
     if (!invoice) throw new HttpError(404, 'Invoice tidak ditemukan.');
     if (invoice.syncStatus.startsWith('LOCAL_ONLY'))

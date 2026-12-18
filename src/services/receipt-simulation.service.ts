@@ -278,7 +278,7 @@ async function prepare(row: Receipt, context: DbExecutor) {
 
 export async function submitSimulatedReceipt(row: Receipt, version: number, actorId: string) {
   return withTransaction(async (tx) => {
-    await lockActor(actorId, ['super_admin', 'finance'], tx);
+    await lockActor(actorId, 'recap.receipts', tx);
     const [branch] = await branches.lockById(row.branchId, tx);
     if (!branch?.active) throw new HttpError(409, 'Perusahaan dinonaktifkan.');
     await receipts.lockInvoice(row.invoiceId, tx);
@@ -323,7 +323,7 @@ export async function submitSimulatedReceipt(row: Receipt, version: number, acto
 export async function completeSimulatedReceipt(row: Receipt) {
   return withTransaction(async (tx) => {
     if (!row.actorId) throw new HttpError(409, 'Operator simulasi tidak tersedia.');
-    await lockActor(row.actorId, ['super_admin', 'finance'], tx);
+    await lockActor(row.actorId, 'recap.receipts', tx);
     const [branch] = await branches.lockById(row.branchId, tx);
     if (!branch?.active) throw new HttpError(409, 'Perusahaan dinonaktifkan.');
     await receipts.lockInvoice(row.invoiceId, tx);

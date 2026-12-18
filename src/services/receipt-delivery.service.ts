@@ -200,7 +200,7 @@ async function preflight(row: Receipt) {
 }
 
 async function lockOperation(row: Receipt, actorId: string, tx: DbExecutor) {
-  await lockActor(actorId, ['super_admin', 'finance'], tx);
+  await lockActor(actorId, 'recap.receipts', tx);
   const [branch] = await branches.lockById(row.branchId, tx);
   if (!branch?.active) throw new HttpError(409, 'Perusahaan penerimaan dinonaktifkan.');
   await receipts.lockInvoice(row.invoiceId, tx);
@@ -487,7 +487,7 @@ export async function checkReceipt(id: string, actorId: string) {
   verifyAccurateReceipt(result, row.payload, row.verification);
   await verifyBalance(row, await client.receiptInvoice(profile, row.verification.invoiceId));
   await withTransaction(async (tx) => {
-    await lockActor(actorId, ['super_admin', 'finance'], tx);
+    await lockActor(actorId, 'recap.receipts', tx);
     await log('receipt.reconcile', { ...row, actorId }, {}, tx);
   });
   return complete(row, result);

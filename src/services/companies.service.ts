@@ -1,3 +1,4 @@
+import { lockActorAccess } from './access.service.js';
 import { randomUUID } from 'node:crypto';
 import * as branches from '../repositories/branches.repository.js';
 import * as connections from '../repositories/integration-configs.repository.js';
@@ -41,6 +42,7 @@ export async function createCompany(name: string, actorId: string) {
   return withTransaction(async (tx) => {
     // Use the same registration lock as the existing CLI company bootstrap.
     await users.lockForBootstrap(tx);
+    await lockActorAccess(actorId, ['recap.settings', 'command.settings'], tx);
     if ((await branches.findByName(name, tx)).length)
       throw new HttpError(
         409,
@@ -69,6 +71,7 @@ export async function createCompany(name: string, actorId: string) {
 
 export async function deleteCompany(id: string, confirmationName: string, actorId: string) {
   return withTransaction(async (tx) => {
+    await lockActorAccess(actorId, ['recap.settings', 'command.settings'], tx);
     const [branch] = await branches.lockById(id, tx);
     if (!branch?.active) throw new HttpError(404, 'Perusahaan tidak ditemukan.');
     if (branch.name !== confirmationName)
@@ -106,9 +109,7 @@ export async function renameCompany(
 ) {
   return withTransaction(async (tx) => {
     await users.lockForBootstrap(tx);
-    const [actor] = await users.lockByIds([actorId], tx);
-    if (!actor?.active || actor.role !== 'super_admin')
-      throw new HttpError(403, 'Akses pengguna berubah. Muat ulang halaman.');
+    await lockActorAccess(actorId, ['recap.settings', 'command.settings'], tx);
     const [branch] = await branches.lockById(id, tx);
     if (!branch?.active) throw new HttpError(404, 'Perusahaan tidak ditemukan.');
     if (branch.name !== expectedName)

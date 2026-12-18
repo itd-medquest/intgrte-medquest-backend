@@ -16,14 +16,14 @@ import * as targets from '../repositories/invoice-syncs.repository.js';
 import * as audits from '../repositories/audit-logs.repository.js';
 import { withTransaction, type DbExecutor } from '../repositories/unit-of-work.repository.js';
 import { lockActor } from './receipt-context.service.js';
-import { enqueueWithTransaction, validateInvoice } from './sync.service.js';
+import { enqueueWithTransaction, validateStoredInvoice } from './sync.service.js';
 import { HttpError } from '../utils/http-error.js';
 import type { InvoiceSyncObservation } from '../types/invoice-reconciliation.types.js';
 
 type Scope = { batchId: string; rowId: string; version: number; actorId: string };
 
 async function lockedScope(scope: Scope, tx: DbExecutor) {
-  await lockActor(scope.actorId, ['super_admin', 'finance'], tx);
+  await lockActor(scope.actorId, 'recap.imports', tx);
   const batch = await batches.findById(scope.batchId, tx);
   if (!batch) throw new HttpError(404, 'Batch tidak ditemukan.');
   const [branch] = await branches.lockById(batch.branchId, tx);
@@ -169,7 +169,7 @@ export async function resolveInvoice(
       current.invoice.exception === 'REFUND' ||
       current.invoice.businessStatus === 'VOIDED'
     )
-      validateInvoice(current.invoice, false);
+      await validateStoredInvoice(current.invoice, false, tx);
     const generation = current.check.generation;
     await repository.archive(
       {

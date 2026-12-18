@@ -440,7 +440,7 @@ export async function saveReceiptMapping(
     ? await client.receiptAccount(profile, 'fee', input.feeAccountId)
     : null;
   return withTransaction(async (tx) => {
-    await lockActor(actorId, ['super_admin'], tx);
+    await lockActor(actorId, ['recap.settings', 'command.settings'], tx);
     const [branch] = await branches.lockById(input.branchId, tx);
     const destination = await accurate.destination(input.branchId, tx);
     if (!branch?.active || (!simulation && destination?.databaseId !== profile.id))
@@ -496,7 +496,7 @@ export async function saveReceiptMapping(
 
 export async function prepareReceipt(invoiceId: string, sourceKey: string, actorId: string) {
   return withTransaction(async (tx) => {
-    await lockActor(actorId, ['super_admin', 'finance'], tx);
+    await lockActor(actorId, 'recap.receipts', tx);
     await invoices.lockById(invoiceId, tx);
     const source = (await receipts.sources(tx)).find((value) => value.invoiceId === invoiceId);
     const group = source && singleReceiptGroups(source).find((value) => value.key === sourceKey);
@@ -882,7 +882,7 @@ export async function saveReceiptDraft(
   if (amounts.net <= 0 || (amounts.fee > 0 && !chosen.feeAccountNo))
     throw new HttpError(422, 'Nilai bersih harus positif dan akun biaya harus tersedia.');
   return withTransaction(async (tx) => {
-    await lockActor(actorId, ['super_admin', 'finance'], tx);
+    await lockActor(actorId, 'recap.receipts', tx);
     const [branch] = await branches.lockById(existing.branchId, tx);
     if (!branch?.active) throw new HttpError(409, 'Perusahaan penerimaan dinonaktifkan.');
     await invoices.lockById(existing.invoiceId, tx);

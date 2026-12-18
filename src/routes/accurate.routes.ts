@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import * as controller from '../controllers/accurate.controller.js';
-import { admin, operate } from '../middlewares/authorize.js';
+import { requireMenu } from '../middlewares/authorize.js';
 import { validate } from '../middlewares/validate.js';
 import { companyScopeQuery } from '../validations/companies.validation.js';
 import {
@@ -13,30 +13,46 @@ import {
   customerCreateInput,
 } from '../validations/accurate.validation.js';
 export const accurateRouter = Router();
-accurateRouter.get('/status', validate({ query: companyScopeQuery }), controller.status);
-accurateRouter.get('/masters', operate, validate({ query: masterQuery }), controller.masters);
-accurateRouter.get('/delivered-invoices', operate, controller.delivered);
+accurateRouter.get(
+  '/status',
+  requireMenu(
+    'recap.dashboard',
+    'recap.imports',
+    'recap.receipts',
+    'recap.settings',
+    'command.settings',
+  ),
+  validate({ query: companyScopeQuery }),
+  controller.status,
+);
+accurateRouter.get(
+  '/masters',
+  requireMenu('recap.imports', 'recap.receipts', 'recap.settings', 'command.settings'),
+  validate({ query: masterQuery }),
+  controller.masters,
+);
+accurateRouter.get('/delivered-invoices', requireMenu('recap.imports'), controller.delivered);
 accurateRouter.get(
   '/imports/:batchId/rows/:rowId/customer/prepare',
-  operate,
+  requireMenu('recap.imports'),
   validate({ params: mappingParams, query: customerPrepareQuery }),
   controller.prepareCustomer,
 );
 accurateRouter.post(
   '/imports/:batchId/rows/:rowId/customer',
-  operate,
+  requireMenu('recap.imports'),
   validate({ params: mappingParams, body: customerCreateInput }),
   controller.createCustomer,
 );
 accurateRouter.put(
   '/destinations/:branchId',
-  admin,
+  requireMenu('recap.settings', 'command.settings'),
   validate({ params: destinationParams, body: destinationInput }),
   controller.destination,
 );
 accurateRouter.put(
   '/imports/:batchId/rows/:rowId/mapping',
-  operate,
+  requireMenu('recap.imports'),
   validate({ params: mappingParams, body: mappingInput }),
   controller.mapping,
 );

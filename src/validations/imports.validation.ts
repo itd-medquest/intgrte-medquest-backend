@@ -33,6 +33,7 @@ export const submitBodySchema = z.object({
   version: z.number().int().positive(),
   rowIds: z.array(z.string()).min(1).max(500),
   accountingReviewed: z.literal(true),
+  acceptedDifferences: z.array(z.string().min(1).max(100)).max(500).optional(),
 });
 
 export const removeBodySchema = z.object({ version: z.number().int().positive() });
@@ -102,6 +103,14 @@ export const addItemBodySchema = z
   );
 
 export const removeItemBodySchema = z.object({ version: z.number().int().positive() }).strict();
+
+export const redemptionBodySchema = z
+  .object({
+    version: z.number().int().positive(),
+    itemIds: z.array(z.string().min(1).max(500)).max(500),
+    reason: z.string().trim().min(5).max(500),
+  })
+  .strict();
 
 export const correctItemBodySchema = z
   .object({

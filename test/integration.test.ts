@@ -278,7 +278,7 @@ test('timeout enters review; retry looks up previously saved draft and avoids du
     .where(eq(simulatedDrafts.reference, 'zenoti-9'));
   assert.equal(rows.length, 1);
 });
-test('unmapped item fails; admin correction allows safe retry', async () => {
+test('unmapped item fails; invoice-menu access permits correction and safe retry', async () => {
   await enqueue('invoice-6', 'finance');
   await processOne();
   assert.equal(
@@ -286,11 +286,11 @@ test('unmapped item fails; admin correction allows safe retry', async () => {
     'FAILED',
   );
   assert.equal(
-    (await request('/invoices/invoice-6/resolve-mapping', 'finance', 'POST')).status,
+    (await request('/invoices/invoice-6/resolve-mapping', 'viewer', 'POST')).status,
     403,
   );
   assert.equal(
-    (await request('/invoices/invoice-6/resolve-mapping', 'super_admin', 'POST')).status,
+    (await request('/invoices/invoice-6/resolve-mapping', 'finance', 'POST')).status,
     200,
   );
   await enqueue('invoice-6', 'finance');
@@ -347,7 +347,7 @@ test('dashboard excludes unrelated demo invoices and retains branch filters', as
     (await (await request('/dashboard?branch=missing', 'viewer')).json()).summary.total,
     0,
   );
-  assert.equal((await request('/invoices?status=INVALID', 'viewer')).status, 400);
+  assert.equal((await request('/invoices?status=INVALID', 'finance')).status, 400);
 });
 test('secrets are encrypted, masked, and never returned; disabled integration blocks enqueue', async () => {
   const secret = 'sensitive-api-secret';
@@ -1209,10 +1209,14 @@ test('draft item corrections preserve source, audit changes, and reject unsafe e
   batch = await corrected.json();
   assert.equal(batch.version, oldVersion + 1);
   assert.equal(batch.rows[0].candidate.accountingReviewedAt, undefined);
-  assert.equal(batch.rows[0].candidate.subtotal, 180180);
-  assert.equal(batch.rows[0].candidate.tax, 19820);
-  assert.equal(batch.rows[0].candidate.total, 200000);
-  assert.ok(batch.rows[0].errors.some((e: string) => e.includes('Jumlah item')));
+  const preview = batch.rows[0].candidate;
+  assert.equal(preview.difference.source.subtotal, 180180);
+  assert.equal(preview.difference.source.tax, 19820);
+  assert.equal(preview.difference.source.total, 200000);
+  assert.equal(preview.subtotal, 180180 + 15000);
+  assert.equal(preview.total, preview.subtotal + preview.tax);
+  assert.deepEqual(preview.payments, row.candidate.payments);
+  assert.ok(preview.difference.messages.some((e: string) => e.includes('Subtotal setelah diskon')));
   assert.equal(
     (
       await request(`/imports/${batch.id}/submit`, 'finance', 'POST', {
@@ -1335,10 +1339,15 @@ test('percentage item edits round discount and tax, audit the rates and retain s
   assert.equal(item.taxPercent, 11);
   assert.equal(item.taxRoundingAdjustment, 0);
   assert.equal(candidate.accountingReviewedAt, undefined);
-  for (const key of ['subtotal', 'tax', 'total', 'payments', 'packageParents'])
+  for (const key of ['subtotal', 'tax', 'total'])
+    assert.equal(candidate.difference.source[key], row.candidate[key]);
+  for (const key of ['payments', 'packageParents'])
     assert.deepEqual(candidate[key], row.candidate[key]);
-  assert.ok(saved.rows[0].errors.some((error: string) => error.includes('Jumlah item')));
-  assert.ok(saved.rows[0].errors.some((error: string) => error.includes('Jumlah pajak')));
+  assert.equal(candidate.subtotal, 8017750);
+  assert.equal(candidate.total, candidate.subtotal + candidate.tax);
+  const findings: string[] = candidate.difference.messages;
+  assert.ok(findings.some((error) => error.includes('Subtotal setelah diskon')));
+  assert.ok(findings.some((error) => error.includes('Pajak')));
   assert.ok(!saved.rows[0].errors.some((error: string) => error.includes('Persentase')));
   const submit = await request(`/imports/${batch.id}/submit`, 'finance', 'POST', {
     version: saved.version,
@@ -1692,7 +1701,7 @@ test('adding a missing item preserves source and existing lines, invalidates rev
     ),
     data,
   );
-  // A further positive item may be saved as a held draft, while its source mismatch blocks submit.
+  // A further item changes the preview and requires explicit consent at submission.
   const extra = await request(endpoint, 'finance', 'POST', {
     ...input,
     version: batch.version,
@@ -1703,7 +1712,10 @@ test('adding a missing item preserves source and existing lines, invalidates rev
   });
   assert.equal(extra.status, 201);
   batch = await extra.json();
-  assert.ok(batch.rows[0].errors.some((e: string) => e.includes('Jumlah item')));
+  const proposal = batch.rows[0].candidate;
+  assert.equal(proposal.difference.source.total, candidate.total);
+  assert.ok(proposal.total > candidate.total);
+  assert.ok(proposal.difference.messages.some((e: string) => e.includes('Subtotal setelah diskon')));
   assert.equal(
     (
       await request(`/imports/${batch.id}/submit`, 'finance', 'POST', {

@@ -1,3 +1,4 @@
+import { lockActorAccess } from './access.service.js';
 import { randomUUID } from 'node:crypto';
 import type { z } from 'zod';
 import * as repository from '../repositories/accurate.repository.js';
@@ -37,6 +38,7 @@ export async function saveDestination(branchId: string, masterId: string, actorI
   const master = await client.masterDetail(profile, 'branch', masterId);
   if (master.id !== masterId) throw new HttpError(422, 'ID cabang respons Accurate tidak sesuai.');
   await withTransaction(async (tx) => {
+    await lockActorAccess(actorId, ['recap.settings', 'command.settings'], tx);
     const [branch] = await branches.lockById(branchId, tx);
     if (!branch?.active) throw new HttpError(404, 'Cabang aktif tidak ditemukan.');
     const previous = await repository.destination(branchId, tx);
@@ -109,6 +111,7 @@ export async function saveRowMapping(
     input.masterId,
   );
   await withTransaction(async (tx) => {
+    await lockActorAccess(actorId, 'recap.imports', tx);
     const [batch] = await batches.lockById(batchId, tx);
     if (!batch || batch.version !== input.version || batch.status !== 'PREVIEW')
       throw new HttpError(409, 'Preview berubah. Muat ulang.');

@@ -10,7 +10,7 @@ import {
   simulationDeleteInput,
   simulationInvoiceParams,
 } from '../validations/simulation-deletion.validation.js';
-import { admin, operate } from '../middlewares/authorize.js';
+import { requireMenu } from '../middlewares/authorize.js';
 import { validate } from '../middlewares/validate.js';
 import { companyScopeQuery } from '../validations/companies.validation.js';
 import {
@@ -29,76 +29,91 @@ import {
 export const receiptsRouter = Router();
 receiptsRouter.get(
   '/accurate-sync/targets',
-  operate,
+  requireMenu('recap.receipts'),
   validate({ query: receiptFilters }),
   receiptSync.targets,
 );
 receiptsRouter.post(
   '/:id/accurate-sync',
-  operate,
+  requireMenu('recap.receipts'),
   validate({ params: receiptIdParams, body: receiptSyncCheckInput }),
   receiptSync.check,
 );
 receiptsRouter.post(
   '/:id/accurate-sync/resolve',
-  operate,
+  requireMenu('recap.receipts'),
   validate({ params: receiptIdParams, body: receiptSyncResolveInput }),
   receiptSync.resolve,
 );
 receiptsRouter.delete(
   '/simulations/:invoiceId',
-  operate,
+  requireMenu('recap.receipts'),
   validate({ params: simulationInvoiceParams, body: simulationDeleteInput }),
   removeReceipt,
 );
 receiptsRouter.get(
   '/reference',
-  operate,
+  requireMenu('recap.receipts'),
   validate({ query: receiptReferenceQuery }),
   receipts.reference,
 );
-receiptsRouter.get('/', operate, validate({ query: receiptFilters }), receipts.overview);
+receiptsRouter.get(
+  '/',
+  requireMenu('recap.receipts'),
+  validate({ query: receiptFilters }),
+  receipts.overview,
+);
 receiptsRouter.get(
   '/configuration',
-  operate,
+  requireMenu('recap.receipts', 'recap.settings', 'command.settings'),
   validate({ query: companyScopeQuery }),
   receipts.configuration,
 );
 receiptsRouter.get(
   '/accounts',
-  operate,
+  requireMenu('recap.receipts', 'recap.settings', 'command.settings'),
   validate({ query: receiptAccountQuery }),
   receipts.accounts,
 );
 receiptsRouter.put(
   '/mappings',
-  admin,
+  requireMenu('recap.settings', 'command.settings'),
   validate({ body: receiptMappingInput }),
   receipts.saveMapping,
 );
-receiptsRouter.post('/drafts', operate, validate({ body: receiptPrepareInput }), receipts.prepare);
-receiptsRouter.get('/:id', operate, validate({ params: receiptIdParams }), receipts.detail);
+receiptsRouter.post(
+  '/drafts',
+  requireMenu('recap.receipts'),
+  validate({ body: receiptPrepareInput }),
+  receipts.prepare,
+);
+receiptsRouter.get(
+  '/:id',
+  requireMenu('recap.receipts'),
+  validate({ params: receiptIdParams }),
+  receipts.detail,
+);
 receiptsRouter.post(
   '/:id/check',
-  operate,
+  requireMenu('recap.receipts'),
   validate({ params: receiptIdParams, body: receiptCheckInput }),
   receipts.check,
 );
 receiptsRouter.post(
   '/:id/reopen',
-  operate,
+  requireMenu('recap.receipts'),
   validate({ params: receiptIdParams, body: receiptReopenInput }),
   receipts.reopen,
 );
 receiptsRouter.post(
   '/:id/submit',
-  operate,
+  requireMenu('recap.receipts'),
   validate({ params: receiptIdParams, body: receiptSubmitInput }),
   receipts.submit,
 );
 receiptsRouter.put(
   '/:id',
-  operate,
+  requireMenu('recap.receipts'),
   validate({ params: receiptIdParams, body: receiptDraftInput }),
   receipts.saveDraft,
 );

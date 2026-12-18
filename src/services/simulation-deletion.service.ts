@@ -65,7 +65,7 @@ export async function deleteSimulation(input: {
   importRow?: { batchId: string; rowId: string; version: number };
 }) {
   return withTransaction(async (tx) => {
-    await lockActor(input.actorId, ['finance', 'super_admin'], tx);
+    await lockActor(input.actorId, input.importRow ? 'recap.imports' : 'recap.receipts', tx);
     const batch = input.importRow
       ? (await batches.lockById(input.importRow.batchId, tx))[0]
       : undefined;

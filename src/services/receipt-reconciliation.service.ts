@@ -39,7 +39,7 @@ const missingReceipt = (cause: unknown) =>
   );
 
 async function lockedScope(scope: Scope, tx: DbExecutor) {
-  await lockActor(scope.actorId, ['finance', 'super_admin'], tx);
+  await lockActor(scope.actorId, 'recap.receipts', tx);
   const initial = await receipts.find(scope.id, tx);
   if (!initial) throw new HttpError(404, 'Penerimaan tidak ditemukan.');
   const [branch] = await branches.lockById(initial.branchId, tx);

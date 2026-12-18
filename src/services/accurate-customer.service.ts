@@ -1,3 +1,4 @@
+import { lockActorAccess } from './access.service.js';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import * as audits from '../repositories/audit-logs.repository.js';
@@ -257,6 +258,7 @@ export async function createCustomer(
     );
 
   const claimed = await withTransaction(async (tx) => {
+    await lockActorAccess(actorId, 'recap.imports', tx);
     await batches.lockById(batchId, tx);
     await branches.lockById(batch.branchId, tx);
     if ((await accurateConnection(tx, batch.branchId)).id !== currentConnection.id)

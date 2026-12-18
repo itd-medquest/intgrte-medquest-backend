@@ -43,6 +43,7 @@ export type ImportCandidate = {
   sourceSubtotalBeforeDiscount?: number;
   sourceCenter?: string;
   packageParents?: ImportLine[];
+  packageBeforeRedeem?: ImportLine[];
   sourceSheet?: string;
   sourceRows?: number[];
   sourceInvoiceNumber?: string;
@@ -57,6 +58,13 @@ export type ImportCandidate = {
     total: number;
   }[];
   accountingReviewedAt?: string;
+  difference?: {
+    messages: string[];
+    excess: number;
+    source: { subtotal: number; tax: number; total: number; outstanding: number };
+    acceptedBy?: string;
+    acceptedAt?: string;
+  };
   reviewException?: {
     reason: string;
     actorId: string;

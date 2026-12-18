@@ -173,6 +173,7 @@ test('Consultation-only and redeem plus Consultation invoices save locally witho
     const c = candidate(false, `CONSULTATION-ONLY-${withRedeem}`);
     c.items = withRedeem ? [c.items[0], c.items[2]] : [c.items[0]];
     c.subtotal = c.items.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0);
+    c.sourceSubtotalBeforeDiscount = c.subtotal;
     c.discount = c.tax = c.total = c.totalPaid = c.outstanding = 0;
     c.payments = [];
     assert.deepEqual(candidateErrors(c), []);
@@ -254,4 +255,168 @@ afterDatabase(async () => {
   } finally {
     await closeTestDatabases();
   }
+});
+
+test('Finance corrects a missed PDF redemption with immutable totals and version checks', async () => {
+  const { reviewRedemptions } = await import('../src/services/import.service.js');
+  const c = candidate(false, 'MANUAL-REDEEM');
+  const item = c.items[2];
+  delete item.redeemed;
+  delete item.redemptionNote;
+  item.discount = item.unitPrice;
+  c.discount += item.unitPrice;
+  c.errors = [
+    'Penanda Redeemed tidak dapat dipasangkan secara pasti ke item. Periksa dokumen sumber.',
+    'Ada baris item PDF yang belum terbaca lengkap.',
+  ];
+  const { batchId, ids } = await batchFixture([c]);
+  const input = { version: 1, itemIds: [item.id], reason: 'Benefit sesuai PDF' };
+  const save = (body: typeof input) => reviewRedemptions(batchId, ids[0], body, 'finance');
+  await assert.rejects(save({ ...input, itemIds: ['unknown'] }), /Pilihan item/);
+
+  const batch = await save(input);
+  assert.equal(batch.version, 2);
+  const updated = batch.rows[0].candidate;
+  assert.equal(updated.accountingReviewedAt, undefined);
+  assert.equal(updated.items[2].redeemed, true);
+  assert.equal(updated.items[2].redemptionNote, 'Manual: Benefit sesuai PDF');
+  assert.deepEqual(
+    updated.items.map((i) => i.discount),
+    [0, 765766, 0],
+  );
+  assert.deepEqual(
+    updated.items.map((i) => i.tax),
+    [0, 14865, 0],
+  );
+  assert.deepEqual(updated.payments, c.payments);
+  assert.equal(updated.total, c.total);
+  assert.equal(updated.subtotal, c.subtotal);
+  assert.equal(updated.discount, 765766);
+  assert.deepEqual(candidateErrors(updated), []);
+  assert.deepEqual(
+    chargeableItems(updated.items).map((i) => i.id),
+    [c.items[1].id],
+  );
+  await assert.rejects(save(input), /Draft berubah/);
+  const logs = await db
+    .select()
+    .from(schema.auditLogs)
+    .where(eq(schema.auditLogs.entityId, batchId));
+  assert.ok(
+    logs.some(
+      (entry) => entry.action === 'import.redemption.review' && entry.actorId === 'finance',
+    ),
+  );
+});
+
+test('manual redemption supports multiple benefits, correction and unrelated blockers', async () => {
+  const { applyRedemptions } = await import('../src/utils/import-redemption.js');
+  const c = candidate(true);
+  c.errors.push('Identitas belum lengkap.');
+  const missed = c.items.map(({ redeemed, redemptionNote, ...item }) => item);
+  const { candidate: full } = applyRedemptions(
+    { ...c, items: missed },
+    missed.map((item) => item.id),
+    'Paket sesuai PDF',
+  );
+  assert.equal(isFullRedemption(full), true);
+  assert.deepEqual(full.errors, c.errors);
+  const sale = candidate(false);
+  sale.total += sale.items[2].unitPrice;
+  const { candidate: corrected } = applyRedemptions(sale, [], 'Bukan pemakaian paket');
+  assert.equal(corrected.items[2].redeemed, undefined);
+  assert.equal(corrected.items[2].redemptionNote, undefined);
+  assert.ok(corrected.items[2].tax > 0);
+  assert.ok(corrected.items[2].discount > 0);
+  assert.ok(candidateErrors(corrected).length > 0);
+});
+
+test('PDF corrections require explicit agreement for the current version and persist the audit note', async () => {
+  const { reviewRedemptions } = await import('../src/services/import.service.js');
+  const { validateStoredInvoice } = await import('../src/services/sync.service.js');
+  await db
+    .update(schema.integrationConfigs)
+    .set({ enabled: true, encryptedSecret: null })
+    .where(eq(schema.integrationConfigs.id, 'accurate'));
+  const c = candidate(false, 'DIFFERENCE-1');
+  const { batchId, ids } = await batchFixture([c]);
+  const save = (version: number, itemIds: string[]) =>
+    reviewRedemptions(batchId, ids[0], { version, itemIds, reason: 'Koreksi Finance' }, 'finance');
+  const same = await save(1, [c.items[2].id]);
+  assert.equal(same.rows[0].candidate.difference, undefined);
+  const preview = await save(2, [c.items[1].id]);
+  const proposal = preview.rows[0].candidate;
+  assert.ok(proposal.difference);
+  assert.equal(proposal.difference.source.total, c.total);
+  assert.equal(proposal.total, c.items[2].unitPrice - c.discount + c.tax);
+  assert.equal(proposal.outstanding, proposal.total - c.totalPaid);
+  assert.deepEqual(proposal.payments, c.payments);
+  await assert.rejects(submitImport(batchId, 2, ids, 'finance', ids), /Preview berubah/);
+  await assert.rejects(submitImport(batchId, 3, ids, 'finance'), /Konfirmasikan selisih/);
+  await assert.rejects(
+    submitImport(batchId, 3, ids, 'finance', ['other']),
+    /Konfirmasikan selisih/,
+  );
+  await submitImport(batchId, 3, ids, 'finance', ids);
+  const saved = (await getImport(batchId)).rows[0].candidate;
+  assert.equal(saved.difference?.acceptedBy, 'finance');
+  assert.deepEqual(saved.difference?.messages, proposal.difference.messages);
+  const logs = await db
+    .select()
+    .from(schema.auditLogs)
+    .where(eq(schema.auditLogs.entityId, batchId));
+  assert.equal(logs.filter((l) => l.action === 'import.difference.accept').length, 1);
+  const smaller = candidate(false, 'EXCESS-1');
+  smaller.items[1].unitPrice -= 10000;
+  const second = await batchFixture([smaller]);
+  const result = await submitImport(second.batchId, 1, second.ids, 'finance', second.ids);
+  const row = result.rows[0];
+  assert.equal(row.candidate.difference?.excess, 10000);
+  const [invoice] = await db
+    .select()
+    .from(schema.invoices)
+    .where(eq(schema.invoices.id, row.invoiceId!));
+  assert.equal(invoice.total, 140000);
+  assert.equal(invoice.outstanding, 0);
+  assert.deepEqual(invoice.payments, smaller.payments);
+  assert.throws(() => validateInvoice(invoice, false), /konsisten/);
+  await validateStoredInvoice(invoice, false);
+  await assert.rejects(validateStoredInvoice({ ...invoice, id: randomUUID() }, false), /konsisten/);
+});
+
+test('package Redeemed preserves line discounts and restores only matching legacy snapshots', async () => {
+  const { applyRedemptions, previousPackageItems } =
+    await import('../src/utils/import-redemption.js');
+  const { reconcilePdf } = await import('../src/utils/import-difference.js');
+  const c = candidate(false, 'PACKAGE-TEST');
+  c.packageName = 'Package';
+  c.sourceSubtotalBeforeDiscount = c.subtotal = 1800901;
+  c.tax = 198099;
+  c.total = c.totalPaid = c.payments[0].amount = 1999000;
+  c.items = [
+    [1801802, 900901, 99099],
+    [1801802, 1081081, 79279],
+    [180180, 90090, 9910],
+    [178379, 124865, 5887],
+  ].map(([unitPrice, discount, tax], i) => ({
+    ...c.items[1],
+    id: String(i),
+    unitPrice,
+    discount,
+    tax,
+  }));
+  const ids = ['2', '3'];
+  const marked = applyRedemptions(c, ids, 'Paket layanan').candidate;
+  assert.equal(reconcilePdf(marked).total, 1800000);
+  assert.equal(reconcilePdf(marked).difference?.excess, 199000);
+  const legacy = marked.items.map((line, i) =>
+    i < 2 ? { ...line, discount: 0, tax: 99050 - i } : line,
+  );
+  const logs = [{ details: { rowId: 'row', before: c.items, after: legacy } }];
+  assert.equal(previousPackageItems(marked.items, 'row', logs), undefined);
+  const previous = previousPackageItems(legacy, 'row', logs);
+  const restored = applyRedemptions({ ...c, items: legacy }, ids, 'Konfirmasi', previous).candidate;
+  assert.equal(reconcilePdf(restored).total, 1800000);
+  const undone = applyRedemptions(restored, [], 'Batalkan').candidate;
+  assert.equal(reconcilePdf(undone).total, 1959401);
 });

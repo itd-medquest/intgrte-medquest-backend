@@ -11,6 +11,9 @@ import { errorHandler } from './middlewares/error-handler.js';
 import { verifyOrigin } from './middlewares/origin.js';
 import { apiRouter } from './routes/index.js';
 import { passwordResetRouter } from './routes/password-reset.routes.js';
+import { verify as verifyPV } from './controllers/payment-voucher.controller.js';
+import { validate } from './middlewares/validate.js';
+import { proofParams, proofQuery } from './validations/pv-workflow.validation.js';
 
 export const app = express();
 app.disable('x-powered-by');
@@ -20,7 +23,9 @@ app.use('/api', rateLimit({ windowMs: 60000, limit: 240 }));
 app.use(verifyOrigin);
 // Better Auth must receive the unparsed body.
 app.all('/api/auth/*splat', toNodeHandler(auth));
+app.use('/api/payment-vouchers',express.json({limit:'6mb'}));
 app.use(express.json({ limit: '128kb' }));
+app.get('/api/payment-voucher-verifications/:token',validate({params:proofParams,query:proofQuery}),verifyPV);
 app.get('/api/health', health);
 app.use('/api/password-reset', passwordResetRouter);
 app.use('/api', authenticate, apiRouter);

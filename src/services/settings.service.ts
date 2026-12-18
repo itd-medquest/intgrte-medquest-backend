@@ -1,3 +1,4 @@
+import { lockActorAccess } from './access.service.js';
 import * as connections from '../repositories/integration-configs.repository.js';
 import { encrypt } from '../utils/encryption.js';
 import { HttpError } from '../utils/http-error.js';
@@ -48,6 +49,7 @@ export async function configureConnection(
 ) {
   const targetId = id === 'accurate' && branchId ? companyConnectionId(branchId) : id;
   await withTransaction(async (tx) => {
+    await lockActorAccess(actorId, ['recap.settings', 'command.settings'], tx);
     if (branchId) {
       const [branch] = await branches.lockById(branchId, tx);
       if (!branch?.active) throw new HttpError(404, 'Perusahaan aktif tidak ditemukan.');

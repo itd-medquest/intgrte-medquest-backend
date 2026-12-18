@@ -14,6 +14,7 @@ import { validate } from '../middlewares/validate.js';
 import {
   addItemBodySchema,
   correctItemBodySchema,
+  redemptionBodySchema,
   listQuerySchema,
   packageReviewBodySchema,
   previewQuerySchema,
@@ -96,6 +97,11 @@ importsRouter.delete(
   '/:id/files/:fileId',
   validate({ params: fileParamsSchema, body: removeFileBodySchema }),
   imports.removeFile,
+);
+importsRouter.patch(
+  '/:id/rows/:rowId/redemptions',
+  validate({ params: rowParamsSchema, body: redemptionBodySchema }),
+  imports.redemptions,
 );
 importsRouter.post(
   '/:id/rows/:rowId/items',

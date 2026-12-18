@@ -9,6 +9,7 @@ import { emptyCandidate } from '../src/utils/import-validation.js';
 Object.assign(process.env, {
   DATABASE_URL: await createTestDatabase(),
   NODE_ENV: 'test',
+  IMPORT_PACKAGE_TAX_POLICY: 'proportional',
   RUN_WORKER: 'false',
   BETTER_AUTH_SECRET: randomBytes(32).toString('hex'),
   ENCRYPTION_KEY: randomBytes(32).toString('hex'),
@@ -120,11 +121,16 @@ globalThis.fetch = async (input, init) => {
     const body = new URLSearchParams(String(init?.body));
     assert.equal(init?.method, 'POST');
     assert.equal(body.has('id'), false);
+    let total = 0;
+    for (let i = 0; body.has(`detailItem[${i}].itemNo`); i++)
+      total +=
+        Number(body.get(`detailItem[${i}].quantity`)) *
+        Number(body.get(`detailItem[${i}].unitPrice`));
     const row: Remote = {
       id: String(++serial),
       number: body.get('number')!,
-      totalAmount: 199000,
-      primeOwing: 199000,
+      totalAmount: total,
+      primeOwing: total,
       branchId: 300,
       customerId: 501,
       currencyId: 50,
@@ -901,6 +907,105 @@ test('a missing invoice opens a separate editable recovery draft and only sends 
   assert.equal((await stored(f)).status, 'SUCCEEDED');
   assert.equal(writes, beforeWrites + 1);
   assert.notEqual((await stored(f)).targetId, f.target.id);
+});
+
+test('a reviewed package recovery sends corrected subtotal and tax only after explicit acceptance', async () => {
+  const f = await fixture();
+  remote.delete(f.target.id);
+  const check = await sync.checkInvoice(f.scope);
+  const result = await sync.resolveInvoice(f.scope, check.version, 'edit');
+  assert.ok('recoveryBatchId' in result && typeof result.recoveryBatchId === 'string');
+  const batchId = result.recoveryBatchId;
+  const [row] = (await getImport(batchId)).rows;
+  const c = row.candidate;
+  const parent = c.items[0];
+  c.packageName = parent.name;
+  c.packageParents = [parent];
+  c.items = [40000, 40000, 40000, 50000].map((unitPrice, i) => ({
+    ...parent,
+    id: parent.id + ':detail:' + i,
+    unitPrice,
+    tax: 5000,
+  }));
+  const mapping = c.accurateSelection!;
+  for (const item of c.items) mapping.items[item.id] = mapping.items[parent.id];
+  await db.update(s.importRows).set({ candidate: c }).where(eq(s.importRows.id, row.id));
+  const draft = await markImportRowReviewed(batchId, row.id, 1, actorId);
+  assert.deepEqual(draft.rows[0].errors, []);
+  assert.equal(draft.rows[0].candidate.total, 190000);
+  assert.equal(draft.rows[0].candidate.difference?.source.total, 199000);
+  await assert.rejects(
+    submitImport(batchId, draft.version, [row.id], actorId),
+    /Konfirmasikan selisih/,
+  );
+  const sent = await submitImport(batchId, draft.version, [row.id], actorId, [row.id]);
+  assert.equal(sent.rows[0].candidate.difference?.acceptedBy, actorId);
+  assert.equal(sent.rows[0].candidate.difference?.excess, 9000);
+  assert.equal((await stored(f)).expectedTotal, 190000);
+  assert.equal((await getImport(f.batchId)).rows[0].candidate.total, 199000);
+  await worker.processOne();
+  assert.equal((await stored(f)).status, 'SUCCEEDED');
+});
+
+test('the submit checklist and acceptance complete an unreviewed package recovery with legacy discounts', async () => {
+  const f = await fixture();
+  remote.delete(f.target.id);
+  const check = await sync.checkInvoice(f.scope);
+  const result = await sync.resolveInvoice(f.scope, check.version, 'edit');
+  assert.ok('recoveryBatchId' in result && typeof result.recoveryBatchId === 'string');
+  const batchId = result.recoveryBatchId;
+  const [row] = (await getImport(batchId)).rows;
+  const c = row.candidate;
+  const parent = c.items[0];
+  c.packageName = parent.name;
+  c.packageParents = [parent];
+  const before = [100000, 100000, 10000, 9000].map((unitPrice, i) => ({
+    ...parent,
+    id: parent.id + ':detail:' + i,
+    unitPrice,
+    discount: i < 2 ? 10000 : 0,
+  }));
+  c.items = before.map((item, i) =>
+    i < 2 ? { ...item, discount: 0 } : { ...item, redeemed: true, redemptionNote: 'Manual' },
+  );
+  await db
+    .insert(s.auditLogs)
+    .values({
+      id: randomUUID(),
+      actorId,
+      entityId: batchId,
+      action: 'import.redemption.review',
+      details: { rowId: row.id, before, after: c.items },
+    });
+  const save = () =>
+    db.update(s.importRows).set({ candidate: c }).where(eq(s.importRows.id, row.id));
+  await save();
+  assert.ok((await getImport(batchId)).rows[0].errors.some((e) => e.includes('Pemetaan')));
+  const selection = c.accurateSelection!;
+  for (const item of c.items) selection.items[item.id] = selection.items[parent.id];
+  await save();
+  const draft = await getImport(batchId);
+  assert.deepEqual(draft.rows[0].errors, []);
+  assert.equal(draft.rows[0].candidate.accountingReviewedAt, undefined);
+  assert.equal(draft.rows[0].candidate.total, 180000);
+  assert.match(draft.rows[0].candidate.difference!.messages[0], /dipulihkan/);
+  const send = (accepted: string[]) =>
+    submitImport(batchId, draft.version, [row.id], actorId, accepted);
+  await assert.rejects(send([]), /Konfirmasikan selisih/);
+  const [unchanged] = await db.select().from(s.importRows).where(eq(s.importRows.id, row.id));
+  assert.equal(unchanged.candidate.items[0].discount, 0);
+  assert.equal(unchanged.candidate.accountingReviewedAt, undefined);
+  const sent = (await send([row.id])).rows[0].candidate;
+  assert.ok(sent.accountingReviewedAt);
+  assert.equal(sent.accountingReviewedAt, sent.difference?.acceptedAt);
+  assert.equal(sent.difference?.acceptedBy, actorId);
+  assert.equal(sent.difference?.excess, 19000);
+  assert.deepEqual(sent.payments, c.payments);
+  const logs = await db.select().from(s.auditLogs).where(eq(s.auditLogs.entityId, batchId));
+  assert.equal(logs.filter((l) => l.action === 'import.difference.accept').length, 1);
+  await worker.processOne();
+  assert.equal((await stored(f)).status, 'SUCCEEDED');
+  assert.equal((await stored(f)).expectedTotal, 180000);
 });
 
 test('deleting a recovery preview cancels it and allows a new confirmed recovery without changing old sources', async () => {
