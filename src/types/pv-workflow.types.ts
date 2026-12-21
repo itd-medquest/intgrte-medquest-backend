@@ -141,7 +141,7 @@ export type Voucher = {
   approvals: Approval[];
   history: TrackingEvent[];
   createdAt: string;
-  approvalFlow?: 'checked-first';
+  approvalFlow?: 'checked-first' | 'checked-last';
   /** Template and original invoice fields. */
   invoices?: InvoiceLine[];
   referenceNumber?: string;

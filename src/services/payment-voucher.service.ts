@@ -386,7 +386,7 @@ export function decidePV(
           'Lengkapi dan simpan pemeriksaan Faktur Pembelian sebelum approval Checked by.',
         );
       if (!input.returned && input.jobTitle !== undefined && input.jobTitle.trim() !== position)
-        throw new HttpError(409, 'Jabatan PV terkunci setelah tahap Checked by.');
+        throw new HttpError(409, 'Jabatan PV terkunci pada tahap ini.');
       const signature = input.returned
         ? { method: 'qr' as const }
         : await validateSignature(input.signature);
@@ -415,7 +415,11 @@ export function decidePV(
         !input.returned
       ) {
         try {
-          updated.purchaseDelivery = makePurchaseDelivery(updated, actorId, 'director');
+          updated.purchaseDelivery = makePurchaseDelivery(
+            updated,
+            actorId,
+            role === 'checker' ? 'checker' : 'director',
+          );
           updated.purchaseSync = { status: 'queued' };
           updated.history.push(
             event(person, 'Faktur Pembelian masuk antrean sinkronisasi Accurate', updated.version),
@@ -444,7 +448,7 @@ export async function updateApprovalTitle(
   input: ApprovalTitleInput,
   kind: 'voucher' | 'list',
 ) {
-  if (kind !== 'voucher') throw new HttpError(409, 'Jabatan PV terkunci setelah tahap Checked by.');
+  if (kind !== 'voucher') throw new HttpError(409, 'Jabatan PV terkunci pada tahap ini.');
   const record = await repo.document(id);
   const menu =
     record &&
@@ -465,7 +469,13 @@ export async function updateApprovalTitle(
       if (document.version !== input.version)
         throw new HttpError(409, 'Versi dokumen berubah. Muat ulang sebelum mengubah jabatan.');
       if (!['draft', 'returned', 'checker'].includes(document.status))
-        throw new HttpError(409, 'Jabatan PV terkunci setelah tahap Checked by.');
+        throw new HttpError(409, 'Jabatan PV terkunci pada tahap ini.');
+      if (
+        document.status === 'checker' &&
+        document.approvalFlow === 'checked-last' &&
+        document.approvals.some((step) => step.role === input.role && step.status === 'approved')
+      )
+        throw new HttpError(409, 'Jabatan yang sudah ditandatangani tidak dapat diubah.');
       const editingRole = document.status === 'checker' ? 'checker' : 'requester';
       requirePVMenu(
         actorFrom(env, actorId),

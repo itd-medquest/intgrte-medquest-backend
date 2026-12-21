@@ -19,7 +19,21 @@ import {
   pvAssignmentInput,
   pvParams,
 } from '../validations/pv-workflow.validation.js';
+import * as alerts from '../controllers/approval-notifications.controller.js';
+import { pushInput } from '../validations/approval-notifications.validation.js';
 export const paymentVoucherRouter = Router();
+paymentVoucherRouter.get('/notifications', requireMenu('recap.pvApprovals'), alerts.pending);
+paymentVoucherRouter.put(
+  '/notifications/push',
+  requireMenu('recap.pvApprovals'),
+  validate({ body: pushInput }),
+  alerts.subscribe,
+);
+paymentVoucherRouter.delete(
+  '/notifications/push',
+  requireMenu('recap.pvApprovals'),
+  alerts.unsubscribe,
+);
 paymentVoucherRouter.get(
   '/purchase-masters',
   requireMenu('recap.pvApprovals'),

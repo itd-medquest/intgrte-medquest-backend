@@ -19,6 +19,8 @@ export function isApprovalAssignedTo(approval: Approval, personId: string) {
 }
 function voucherRoles(voucher: Voucher) {
   // Keep previously signed prototype records readable under their original workflow.
+  if (voucher.approvalFlow === 'checked-last')
+    return ['requester', 'head', 'director', 'checker'] as const;
   return voucher.approvalFlow === 'checked-first' ||
     voucher.approvals.some((item) => item.role === 'checker')
     ? (['requester', 'checker', 'head', 'director'] as const)
@@ -141,13 +143,10 @@ export function decideVoucher(
     reason,
     person.role === 'head' ? titles.head : person.role === 'director' ? titles.director : undefined,
   );
-  const status: Voucher['status'] = returned
-    ? 'returned'
-    : role === 'checker'
-      ? 'head'
-      : role === 'head'
-        ? 'director'
-        : 'ready';
+  const steps = voucherRoles(voucher);
+  const next = steps[steps.findIndex((step) => step === role) + 1];
+  if (next === 'requester') throw new Error('Tahap persetujuan tidak valid.');
+  const status: Voucher['status'] = returned ? 'returned' : (next ?? 'ready');
   return {
     ...state,
     vouchers: state.vouchers.map((item) =>

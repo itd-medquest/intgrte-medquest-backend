@@ -194,8 +194,8 @@ export function saveVoucher(
     finance: draft.finance ?? previous?.finance,
     requesterId: person.id,
     requester: person.name,
-    approvalFlow: 'checked-first',
-    status: submit ? 'checker' : 'draft',
+    approvalFlow: 'checked-last',
+    status: submit ? 'head' : 'draft',
     version,
     createdAt: previous?.createdAt ?? new Date().toISOString(),
     approvals: [
@@ -206,9 +206,9 @@ export function saveVoucher(
         name: person.name,
         ...(submit ? { status: 'approved' as const, at: new Date().toISOString(), signature } : {}),
       },
-      resolve(draft.companyId, 'checker', false, draft.department),
       resolve(draft.companyId, 'head', false, draft.department),
       resolve(draft.companyId, 'director', false, draft.department),
+      resolve(draft.companyId, 'checker', false, draft.department),
     ],
     history: [
       ...(previous?.history ?? []),
