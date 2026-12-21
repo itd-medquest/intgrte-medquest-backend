@@ -14,6 +14,7 @@ export type Actor = {
 declare global {
   namespace Express {
     interface Request {
+      authSessionId: string;
       actor: Actor;
     }
   }

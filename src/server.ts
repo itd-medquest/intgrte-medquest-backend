@@ -6,6 +6,7 @@ let closeDatabase: (() => Promise<void>) | undefined;
 let stopWorker: (() => Promise<void>) | undefined;
 let stopPurchaseWorker: (() => Promise<void>) | undefined;
 let drainEmails: (() => Promise<void>) | undefined;
+let stopPush: (() => Promise<void>) | undefined;
 let stopping = false;
 const server = createServer((req, res) => {
   if (handler) return handler(req, res);
@@ -21,6 +22,7 @@ async function stop() {
   const closed = new Promise<void>((resolve) => server.close(() => resolve()));
   await stopWorker?.();
   await stopPurchaseWorker?.();
+  await stopPush?.();
   await closed;
   await drainEmails?.();
   await closeDatabase?.();
@@ -51,6 +53,8 @@ try {
     const { startPurchaseWorker } = await import('./services/pv-purchase-delivery.service.js');
     stopPurchaseWorker = startPurchaseWorker();
   }
+  const { startApprovalPush } = await import('./services/approval-notifications.service.js');
+  stopPush = startApprovalPush();
   handler = app;
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);

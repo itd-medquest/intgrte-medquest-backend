@@ -278,7 +278,14 @@ async function create(number: string) {
     422,
   );
   const result = await ok(await request('/payment-vouchers/vouchers', 'admin', 'POST', input), 201);
-  return (await snapshot()).vouchers.find((row) => row.id === result.id)!;
+  const submitted = (await snapshot()).vouchers.find((row) => row.id === result.id)!;
+  assert.equal(submitted.status, 'head');
+  await ok(await approve(submitted, 'checker'), 409);
+  for (const role of ['head', 'director']) await ok(await approve(submitted, role));
+  const pending = (await snapshot()).vouchers.find((row) => row.id === result.id)!;
+  assert.equal(pending.status, 'checker');
+  assert.equal(pending.purchaseSync, undefined);
+  return pending;
 }
 async function approve(voucher: Voucher, role: string) {
   const current = (await snapshot()).vouchers.find((row) => row.id === voucher.id)!;
@@ -394,7 +401,7 @@ async function review(voucher: Voucher, service = false, finishApproval = true) 
       status,
     );
   if (!finishApproval) return unchanged;
-  for (const role of ['checker', 'head', 'director']) await ok(await approve(voucher, role));
+  await ok(await approve(voucher, 'checker'));
   return (await snapshot()).vouchers.find((row) => row.id === voucher.id)!;
 }
 test('one PV with repeated invoice number becomes one purchase invoice; failed delivery can be retried by Checked by after Director', async () => {
@@ -583,7 +590,7 @@ test('Checked by can add/remove rows and edit signed expenses; PV totals update 
     updated.history,
   );
   await ok(await request(path, 'checker', 'PATCH', { ...input, commandId: randomUUID() }), 409);
-  for (const role of ['checker', 'head', 'director']) await ok(await approve(updated, role));
+  await ok(await approve(updated, 'checker'));
   const changed = {
     ...input.review,
     lines: lines.map((line) => (line.rowId === 'vat' ? { ...line, amount: 310000 } : line)),

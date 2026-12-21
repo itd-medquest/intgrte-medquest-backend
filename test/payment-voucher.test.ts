@@ -18,6 +18,9 @@ import { descriptionTotal } from '../src/utils/pv-description-rows.js';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 
 Object.assign(process.env, {
+  VAPID_PUBLIC_KEY: 'test-public',
+  VAPID_PRIVATE_KEY: 'test-private',
+  VAPID_SUBJECT: 'mailto:test@example.com',
   DATABASE_URL: await createTestDatabase(),
   NODE_ENV: 'test',
   RUN_WORKER: 'false',
@@ -47,6 +50,9 @@ async function request(path: string, actor?: string, method = 'GET', body?: unkn
       },
       body: body ? JSON.stringify(body) : undefined,
     });
+  return sendWithinApiWindow(send);
+}
+async function sendWithinApiWindow(send: () => Promise<Response>) {
   const response = await send();
   // The growing integration suite may fill the shared API window; scoped JSON rate-limit tests still return immediately.
   if (response.status === 429 && response.headers.get('content-type')?.includes('text/html')) {
@@ -125,11 +131,13 @@ async function upload(actor: string, companyId: string, number: string, purpose 
   const form = new FormData();
   form.append('companyId', companyId);
   form.append('file', new Blob([textPDF(number)]), `${number}.pdf`);
-  const response = await fetch(`${base}/api/payment-vouchers/${purpose}`, {
-    method: 'POST',
-    headers: { Origin: 'http://localhost:3000', Cookie: cookies[actor] },
-    body: form,
-  });
+  const response = await sendWithinApiWindow(() =>
+    fetch(`${base}/api/payment-vouchers/${purpose}`, {
+      method: 'POST',
+      headers: { Origin: 'http://localhost:3000', Cookie: cookies[actor] },
+      body: form,
+    }),
+  );
   const body = await ok(response);
   uploaded.push(body.sourceId);
   return body;
@@ -171,14 +179,20 @@ async function create(
   const result = await ok(await request('/payment-vouchers/vouchers', actor, 'POST', input), 201);
   return { id: result.id as string, input, source };
 }
-async function decide(id: string, actor: BusinessRole, kind = 'vouchers', returned = false) {
+async function decide(
+  id: string,
+  actor: BusinessRole,
+  kind = 'vouchers',
+  returned = false,
+  signer: string = actor,
+) {
   const state = await snapshot();
   const doc = (kind === 'vouchers' ? state.vouchers : state.lists).find((doc) => doc.id === id)!;
-  return request(`/payment-vouchers/${kind}/${id}/decision`, actor, 'POST', {
+  return request(`/payment-vouchers/${kind}/${id}/decision`, signer, 'POST', {
     commandId: randomUUID(),
     version: doc.version,
     role: actor,
-    reviewed: true,
+    reviewed: !returned,
     returned,
     reason: returned ? 'Mohon perbaiki rincian pembayaran.' : '',
     signature: { method: 'qr' },
@@ -313,13 +327,18 @@ test('uploaded source persists, follows document authorization, and create retri
   const state = await snapshot();
   const doc = state.vouchers.find((d) => d.id === created.id)!;
   assert.equal(doc.referenceNumber, '0001');
-  assert.equal(doc.status, 'checker');
-  assert.equal(doc.approvals[1].personId, 'checker');
-  const file = await request(`/payment-vouchers/files/${created.source.sourceId}`, 'checker');
+  assert.equal(doc.status, 'head');
+  assert.equal(doc.approvalFlow, 'checked-last');
+  assert.deepEqual(
+    doc.approvals.map((step) => step.role),
+    ['requester', 'head', 'director', 'checker'],
+  );
+  assert.equal(doc.approvals[1].personId, 'head');
+  const file = await request(`/payment-vouchers/files/${created.source.sourceId}`, 'head');
   assert.equal(file.status, 200);
   assert.ok((await file.text()).startsWith('%PDF-'));
   assert.equal(
-    (await request(`/payment-vouchers/files/${created.source.sourceId}`, 'head')).status,
+    (await request(`/payment-vouchers/files/${created.source.sourceId}`, 'checker')).status,
     403,
   );
   assert.equal(
@@ -375,6 +394,58 @@ test('actual PIC approvals are sequential; return goes to requester, invalidates
   let doc = (await snapshot()).vouchers.find((d) => d.id === created.id)!;
   const oldToken = doc.approvals[0].verificationUrl!.split('/').pop()!;
   assert.equal((await ok(await request(`/payment-voucher-verifications/${oldToken}`))).valid, true);
+  await ok(await decide(created.id, 'checker'), 409);
+  const alerts = '/payment-vouchers/notifications';
+  const hasTask = async (actor: string) =>
+    (await ok(await request(alerts, actor))).items.some(
+      (item: { number: string }) => item.number === doc.number,
+    );
+  assert.equal(await hasTask('head'), true);
+  assert.equal(await hasTask('director'), false);
+  const subscription = {
+    endpoint: 'https://fcm.googleapis.com/fcm/send/test',
+    keys: {
+      auth: randomBytes(16).toString('base64url'),
+      p256dh: Buffer.concat([Buffer.from([4]), randomBytes(64)]).toString('base64url'),
+    },
+  };
+  await ok(
+    await request(alerts + '/push', 'director', 'PUT', {
+      subscription: { ...subscription, endpoint: 'https://localhost/test' },
+    }),
+    400,
+  );
+  await ok(await request(alerts + '/push', 'director', 'PUT', { subscription }));
+  await ok(await decide(created.id, 'head'));
+  assert.equal(await hasTask('head'), false);
+  assert.equal(await hasTask('director'), true);
+  const { dispatchApprovalPush } =
+    await import('../src/services/approval-notifications.service.js');
+  const messages: unknown[] = [];
+  const dispatch = () =>
+    dispatchApprovalPush(async (_subscription, payload) => {
+      messages.push(payload);
+      return { statusCode: 201, headers: {}, body: '' };
+    });
+  await Promise.all([dispatch(), dispatch()]);
+  await dispatch();
+  assert.deepEqual(messages, [JSON.stringify({ count: 1 })]);
+  await ok(await request(alerts + '/push', 'director', 'DELETE'));
+  await ok(await decide(created.id, 'director'));
+  await ok(
+    await request(
+      '/payment-vouchers/vouchers/' + created.id + '/approval-title',
+      'checker',
+      'PATCH',
+      {
+        commandId: randomUUID(),
+        version: doc.version,
+        role: 'director',
+        jobTitle: 'Changed after approval',
+      },
+    ),
+    409,
+  );
   await ok(await decide(created.id, 'checker', 'vouchers', true));
   assert.equal(
     (await snapshot('requester')).vouchers.find((d) => d.id === created.id)?.status,
@@ -395,12 +466,13 @@ test('actual PIC approvals are sequential; return goes to requester, invalidates
   assert.equal(doc.version, 2);
   assert.equal(doc.referenceNumber, '0002');
   assert.equal(doc.approvals[1].status, 'pending');
-  assert.equal(doc.history.length, 3);
+  assert.equal(doc.history.length, 5);
+  assert.equal(doc.status, 'head');
   assert.equal(
     (await ok(await request(`/payment-voucher-verifications/${oldToken}`))).valid,
     false,
   );
-  for (const role of ['checker', 'head', 'director'] as const)
+  for (const role of ['head', 'director', 'checker'] as const)
     await ok(await decide(created.id, role));
   doc = (await snapshot()).vouchers.find((d) => d.id === created.id)!;
   assert.equal(doc.status, 'ready');
@@ -427,7 +499,7 @@ test('actual PIC approvals are sequential; return goes to requester, invalidates
 test('single-PT PV List, parallel approvals, return/revision, optional proof and manual completion persist in database', async () => {
   const ready = (await snapshot()).vouchers.find((d) => d.invoiceNumber === 'INV-RETURN')!;
   const other = await create('INV-LIST-SECOND');
-  for (const role of ['checker', 'head', 'director'] as const)
+  for (const role of ['head', 'director', 'checker'] as const)
     await ok(await decide(other.id, role));
   const invalid = await request('/payment-vouchers/lists', 'finance', 'POST', {
     commandId: randomUUID(),
@@ -448,6 +520,10 @@ test('single-PT PV List, parallel approvals, return/revision, optional proof and
   await markPurchasesSynced(input.voucherIds);
   const list = await ok(await request('/payment-vouchers/lists', 'finance', 'POST', input), 201);
   await ok(await request('/payment-vouchers/lists', 'finance', 'POST', input), 201);
+  for (const actor of ['director', 'services']) {
+    const alerts = await ok(await request('/payment-vouchers/notifications', actor));
+    assert.ok(alerts.items.some((item: { id: string }) => item.id === list.id + ':1:' + actor));
+  }
   const listedOwnerView = await snapshot('requester');
   assert.equal(listedOwnerView.lists.length, 0);
   const listedPV = listedOwnerView.vouchers.find((doc) => doc.id === ready.id)!;
@@ -588,7 +664,7 @@ test('single-PT PV List, parallel approvals, return/revision, optional proof and
 
 test('one actual Super Admin can complete unconfigured roles without impersonation, including Services-first list approval and no proof', async () => {
   const voucher = (await snapshot()).vouchers.find((doc) => doc.companyId === 'pt-b')!;
-  for (const role of ['checker', 'head', 'director'] as const)
+  for (const role of ['head', 'director', 'checker'] as const)
     await ok(
       await request(`/payment-vouchers/vouchers/${voucher.id}/decision`, 'admin', 'POST', {
         commandId: randomUUID(),
@@ -760,7 +836,7 @@ test('free PV rows persist independently of invoice sources; totals are computed
   const submitted = (await snapshot()).vouchers.find((doc) => doc.id === created.id)!;
   assert.deepEqual(submitted.descriptionRows, rows);
   assert.equal(submitted.total, 900000);
-  assert.equal(submitted.status, 'checker');
+  assert.equal(submitted.status, 'head');
   assert.deepEqual(submitted.invoices?.[0].items, items);
   assert.throws(
     () => descriptionTotal({ recorded: [{ id: 'x', description: '', amount: 1 }], paid: [] }, true),
@@ -966,6 +1042,8 @@ test('public proof is anonymous, rejects unknown/wrong-context links and preserv
 
 test('missing signer employee code blocks approval without changing the document; completing profile allows retry', async () => {
   const created = await create('INV-SIGNER-CODE', 'pt-a', 'admin');
+  await ok(await decide(created.id, 'head'));
+  await ok(await decide(created.id, 'director'));
   const profiles = await import('../src/repositories/user-profiles.repository.js');
   const previous = await ok(await request('/profile', 'checker'));
   await profiles.save({ userId: 'checker', employeeCode: null, version: previous.version + 1 }, db);
@@ -992,6 +1070,8 @@ test('missing signer employee code blocks approval without changing the document
 
 test('assignment updates hand pending work to the new PIC without changing signed approvals, source data or content version', async () => {
   const created = await create('INV-PENDING-HANDOVER', 'pt-b', 'admin');
+  await ok(await decide(created.id, 'head', 'vouchers', false, 'admin'));
+  await ok(await decide(created.id, 'director', 'vouchers', false, 'admin'));
   const draft = await create('INV-DRAFT-HANDOVER', 'pt-b', 'admin', undefined, false);
   const before = (await snapshot()).vouchers.find((item) => item.id === created.id)!;
   const draftBefore = (await snapshot()).vouchers.find((item) => item.id === draft.id)!;
@@ -1125,6 +1205,8 @@ test('multiple PICs share one pending stage; one concurrent approval wins and re
     }),
   );
   const created = await create('INV-MULTI-PIC', 'pt-b', 'admin');
+  await ok(await decide(created.id, 'head', 'vouchers', false, 'admin'));
+  await ok(await decide(created.id, 'director', 'vouchers', false, 'admin'));
   for (const actor of ['checker', 'head']) {
     const voucher = (await snapshot(actor)).vouchers.find((item) => item.id === created.id)!;
     assert.equal(voucher.status, 'checker');
@@ -1162,7 +1244,7 @@ test('multiple PICs share one pending stage; one concurrent approval wins and re
   assert.ok(responses.some((response) => [409, 422].includes(response.status)));
   const winner = responses[0].status === 200 ? 'head' : 'checker';
   const saved = (await snapshot()).vouchers.find((item) => item.id === created.id)!;
-  assert.equal(saved.status, 'head');
+  assert.equal(saved.status, 'ready');
   const signed = saved.approvals.find((item) => item.role === 'checker')!;
   assert.equal(signed.personId, winner);
   assert.equal(signed.name, 'PIC ' + winner);
@@ -1274,7 +1356,7 @@ test('multiple OCR bank options persist and submission requires one complete rec
     }),
   );
   const saved = (await snapshot()).vouchers.find((item) => item.id === created.id)!;
-  assert.equal(saved.status, 'checker');
+  assert.equal(saved.status, 'head');
   assert.deepEqual(saved.paidTo, paymentAccounts[1]);
 });
 
@@ -1309,9 +1391,9 @@ test('PV List accepts multiple PICs per role and still requires both Director an
       reason: '',
       signature: { method: 'qr' },
     });
-  await ok(await decision(created.id, 'head', 'checker'));
   await ok(await decision(created.id, 'admin', 'head'));
   await ok(await decision(created.id, 'checker', 'director'));
+  await ok(await decision(created.id, 'head', 'checker'));
   await markPurchasesSynced([created.id]);
   const result = await ok(
     await request('/payment-vouchers/lists', 'admin', 'POST', {
@@ -1342,7 +1424,7 @@ test('PV List accepts multiple PICs per role and still requires both Director an
     );
 });
 
-test('PV titles are editable only by the active requester or checker and freeze before later approvals', async () => {
+test('Legacy checked-first PV titles are editable only by the active requester or checker and freeze before later approvals', async () => {
   await db.insert(branches).values({
     id: 'pt-title',
     name: 'PT Title Test',
@@ -1392,6 +1474,20 @@ test('PV titles are editable only by the active requester or checker and freeze 
     }),
   );
   version = 2;
+  // Simulate an in-flight voucher submitted before the rollout.
+  const legacy = await read();
+  const { updateDocument } = await import('../src/repositories/payment-vouchers.repository.js');
+  const [makerStep, headStep, directorStep, checkerStep] = legacy.approvals;
+  await updateDocument(
+    created.id,
+    {
+      ...legacy,
+      status: 'checker',
+      approvalFlow: 'checked-first',
+      approvals: [makerStep, checkerStep, headStep, directorStep],
+    },
+    db,
+  );
   const submitted = await read();
   assert.equal(submitted.status, 'checker');
   assert.deepEqual(submitted.approvalJobTitles, draft.approvalJobTitles);

@@ -265,7 +265,7 @@ test('currency precision, mixed-invoice rejection and manual funding banks persi
     }),
   );
   for (const id of [created.id, second.id]) {
-    for (const role of ['checker', 'head', 'director']) {
+    for (const role of ['head', 'director', 'checker']) {
       const doc = (await snapshot()).vouchers.find((doc) => doc.id === id)!;
       const step = doc.approvals.find((step) => step.role === role)!;
       const actor = step.eligibleApprovers?.[0]?.personId ?? step.personId;

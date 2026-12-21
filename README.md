@@ -171,3 +171,11 @@ Multiple payments and partial bank settlements, including the required additive 
 Combined dashboard counts and integration health are documented in the [dashboard metrics guide](docs/dashboard-metrics.md).
 
 Manual receipt Sync and editable invoice/receipt recovery, including the required additive migration, are documented in the [recovery guide](docs/receipt-sync-recovery.md).
+
+### Payment Voucher approval alerts
+
+Apply MySQL migration 0009 with `npm run db:migrate`. The API polls for currently actionable approvals every 10 seconds when VAPID is configured. The in-app bell works without push keys. The new table stores per-browser subscriptions linked to login sessions and pending task IDs for deduplication. Logout deletes the session subscription and expired sessions are excluded.
+
+Generate a dedicated VAPID pair once per environment using the installed web-push package in a private terminal. Store VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY in the deployment secret store and set VAPID_SUBJECT to a monitored mailto URI. All API instances must share the same pair. Restart the API. Serve the frontend over HTTPS (localhost is supported for development). Allow outbound HTTPS to browser push providers. Never log subscription URLs or keys.
+
+To verify, sign in as a designated approver, enable device alerts from the bell and allow notifications. Close the tab while still signed in, then submit a new voucher from a separate requester account. Clicking the notification should open Approval. Verify that later approvers receive no alert until their turn, that both PV List approvers are notified, and that sign-out stops delivery.

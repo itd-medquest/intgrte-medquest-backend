@@ -7,6 +7,7 @@ export const authenticate: RequestHandler = async (req, _res, next) => {
   try {
     const session = await auth.api.getSession({ headers: fromNodeHeaders(req.headers) });
     req.actor = await authenticatedActor(session?.user.id);
+    if (session) req.authSessionId = session.session.id;
     next();
   } catch (error) {
     next(error);

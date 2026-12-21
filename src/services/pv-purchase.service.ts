@@ -44,10 +44,7 @@ function reviewedVoucher(voucher: Voucher, review: SavedPurchaseReview) {
     voucher.status !== 'checker' &&
     (voucher.total !== updated.total || details(voucher) !== details(updated))
   )
-    throw new HttpError(
-      409,
-      'Rincian dan nominal PV hanya dapat diubah pada tahap Checked by sebelum approval lanjutan.',
-    );
+    throw new HttpError(409, 'Rincian dan nominal PV hanya dapat diubah pada tahap Checked by.');
   return updated;
 }
 
@@ -106,10 +103,7 @@ export async function savePurchaseReview(actorId: string, id: string, input: Pur
     voucher.status === 'ready' &&
     (input.review.date !== voucher.date || input.review.invoiceNumber !== voucher.invoiceNumber)
   )
-    throw new HttpError(
-      409,
-      'Tanggal dan No. Faktur hanya dapat dikoreksi pada tahap Checked by sebelum approval lanjutan.',
-    );
+    throw new HttpError(409, 'Tanggal dan No. Faktur hanya dapat dikoreksi pada tahap Checked by.');
   const destination = await accurateRepo.destination(voucher.companyId);
   if (!destination)
     throw new HttpError(422, 'Atur tujuan cabang Accurate untuk PT ini di Settings.');
