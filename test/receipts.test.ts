@@ -263,7 +263,7 @@ test('source item allocations are grouped while distinct receipt transactions st
 
 test('receipt routes enforce roles and redact contact fields from the read-only reference', async () => {
   assert.equal((await request('/', 'GET', undefined, 'viewer')).status, 403);
-  assert.equal((await request('/mappings', 'PUT', {}, 'finance')).status, 403);
+  assert.equal((await request('/mappings', 'POST', {}, 'finance')).status, 403);
   const reference = await request('/reference?number=EXAMPLE-RC', 'GET', undefined, 'finance');
   assert.equal(reference.status, 200);
   const result = await reference.json();
@@ -286,14 +286,14 @@ test('account mappings are scoped, verified, versioned and require a fee account
     feeAccountId: '201',
     version: 0,
   };
-  assert.equal((await request('/mappings', 'PUT', { ...body, feeAccountId: null })).status, 422);
-  assert.equal((await request('/mappings', 'PUT', { ...body, accountId: '201' })).status, 422);
+  assert.equal((await request('/mappings', 'POST', { ...body, feeAccountId: null })).status, 422);
+  assert.equal((await request('/mappings', 'POST', { ...body, accountId: '201' })).status, 422);
   for (const rateBps of [-1, 10000, 1.5, '180'])
-    assert.equal((await request('/mappings', 'PUT', { ...body, rateBps })).status, 400);
-  const response = await request('/mappings', 'PUT', body);
+    assert.equal((await request('/mappings', 'POST', { ...body, rateBps })).status, 400);
+  const response = await request('/mappings', 'POST', body);
   assert.equal(response.status, 200);
   mappingId = (await response.json()).id;
-  assert.equal((await request('/mappings', 'PUT', body)).status, 409);
+  assert.equal((await request('/mappings', 'POST', body)).status, 409);
   const config = await (await request('/configuration', 'GET', undefined, 'finance')).json();
   assert.equal(config.mappings[0].accountNo, '110101');
   assert.equal(config.rounding, 'ceil');
@@ -371,29 +371,29 @@ test('draft save calculates approved fees server-side and rejects stale versions
     notes: 'Finance checked source',
     version: 1,
   };
-  assert.equal((await request('/' + draftId, 'PUT', { ...body, rateBps: 0 })).status, 400);
+  assert.equal((await request('/' + draftId, 'POST', { ...body, rateBps: 0 })).status, 400);
   for (const receiptNumber of ['', '0', '000', '  ', 'A\nB', 'X'.repeat(256)])
-    assert.equal((await request('/' + draftId, 'PUT', { ...body, receiptNumber })).status, 400);
+    assert.equal((await request('/' + draftId, 'POST', { ...body, receiptNumber })).status, 400);
   assert.equal(
-    (await request('/' + draftId, 'PUT', { ...body, receiptNumber: 'OVERRIDE' })).status,
+    (await request('/' + draftId, 'POST', { ...body, receiptNumber: 'OVERRIDE' })).status,
     422,
   );
-  assert.equal((await request('/' + draftId, 'PUT', { ...body, mappingVersion: 99 })).status, 409);
+  assert.equal((await request('/' + draftId, 'POST', { ...body, mappingVersion: 99 })).status, 409);
   const previousCode = accounts[0].no;
   try {
     accounts[0].no = '110999';
-    assert.equal((await request('/' + draftId, 'PUT', body)).status, 409);
+    assert.equal((await request('/' + draftId, 'POST', body)).status, 409);
   } finally {
     accounts[0].no = previousCode;
   }
-  const response = await request('/' + draftId, 'PUT', body);
+  const response = await request('/' + draftId, 'POST', body);
   assert.equal(response.status, 200);
   const draft = await response.json();
   assert.equal(draft.feeAmount, 1401);
   assert.equal(draft.netAmount, 198600);
   assert.equal(draft.version, 2);
   assert.equal(draft.status, 'DRAFT');
-  assert.equal((await request('/' + draftId, 'PUT', body)).status, 409);
+  assert.equal((await request('/' + draftId, 'POST', body)).status, 409);
   assert.equal(
     (await db.select().from(schema.invoices).where(eq(schema.invoices.id, invoiceId)))[0]
       .syncStatus,
@@ -406,7 +406,7 @@ test('submission rejects stale versions and never queues an unreviewed request',
   for (const rateOverrideBps of [-1, 10000, 1.5, '180']) {
     assert.equal(
       (
-        await request('/' + draftId, 'PUT', {
+        await request('/' + draftId, 'POST', {
           mappingId,
           mappingVersion: 1,
           version: 2,

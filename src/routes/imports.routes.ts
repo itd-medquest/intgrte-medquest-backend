@@ -41,8 +41,8 @@ importsRouter.get('/overview', validate({ query: importOverviewQuerySchema }), o
 importsRouter.get('/', validate({ query: listQuerySchema }), imports.list);
 importsRouter.post('/', uploadInvoiceFiles, validate({ body: uploadBodySchema }), imports.create);
 importsRouter.get('/:id', validate({ params: idParamsSchema }), imports.detail);
-importsRouter.delete(
-  '/:id/rows/:rowId/simulation',
+importsRouter.post(
+  '/:id/rows/:rowId/simulation/delete',
   validate({ params: rowParamsSchema, body: importSimulationDeleteInput }),
   simulationDeletion.removeInvoice,
 );
@@ -62,7 +62,7 @@ importsRouter.post(
   reserveImportSlot,
   imports.reparse,
 );
-importsRouter.patch(
+importsRouter.post(
   '/:id/rows/:rowId',
   validate({ params: rowParamsSchema, body: reviewBodySchema }),
   imports.review,
@@ -78,27 +78,27 @@ importsRouter.get(
   validate({ params: fileParamsSchema, query: previewQuerySchema }),
   imports.preview,
 );
-importsRouter.delete(
-  '/:id',
+importsRouter.post(
+  '/:id/delete',
   validate({ params: idParamsSchema, body: removeBodySchema }),
   imports.remove,
 );
-importsRouter.patch(
+importsRouter.post(
   '/:id/rows/:rowId/package',
   validate({ params: rowParamsSchema, body: packageReviewBodySchema }),
   imports.packageReview,
 );
-importsRouter.patch(
+importsRouter.post(
   '/:id/rows/:rowId/reviewed',
   validate({ params: rowParamsSchema, body: reviewedBodySchema }),
   imports.reviewed,
 );
-importsRouter.delete(
-  '/:id/files/:fileId',
+importsRouter.post(
+  '/:id/files/:fileId/delete',
   validate({ params: fileParamsSchema, body: removeFileBodySchema }),
   imports.removeFile,
 );
-importsRouter.patch(
+importsRouter.post(
   '/:id/rows/:rowId/redemptions',
   validate({ params: rowParamsSchema, body: redemptionBodySchema }),
   imports.redemptions,
@@ -108,12 +108,12 @@ importsRouter.post(
   validate({ params: rowParamsSchema, body: addItemBodySchema }),
   imports.addItem,
 );
-importsRouter.delete(
-  '/:id/rows/:rowId/items/:itemId',
+importsRouter.post(
+  '/:id/rows/:rowId/items/:itemId/delete',
   validate({ params: itemParamsSchema, body: removeItemBodySchema }),
   imports.removeItem,
 );
-importsRouter.patch(
+importsRouter.post(
   '/:id/rows/:rowId/items/:itemId',
   validate({ params: itemParamsSchema, body: correctItemBodySchema }),
   imports.correctItem,

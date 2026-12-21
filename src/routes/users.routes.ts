@@ -6,9 +6,9 @@ import { createUserSchema, updateUserSchema } from '../validations/users.validat
 
 export const usersRouter = Router();
 usersRouter.get('/', users.list);
-usersRouter.delete('/:id', validate({ params: idParamsSchema }), users.remove);
+usersRouter.post('/:id/delete', validate({ params: idParamsSchema }), users.remove);
 usersRouter.post('/', validate({ body: createUserSchema }), users.create);
-usersRouter.patch(
+usersRouter.post(
   '/:id',
   validate({ params: idParamsSchema, body: updateUserSchema }),
   users.update,

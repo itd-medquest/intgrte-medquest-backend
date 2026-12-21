@@ -290,7 +290,7 @@ test('readiness reports simulation and missing credentials before live configura
 test('encrypted settings require both credentials, sign requests and expose no secrets', async () => {
   assert.equal(
     (
-      await request('/settings/accurate', 'finance', 'PATCH', {
+      await request('/settings/accurate', 'finance', 'POST', {
         enabled: true,
         accurate: { mode: 'live' },
       })
@@ -299,7 +299,7 @@ test('encrypted settings require both credentials, sign requests and expose no s
   );
   assert.equal(
     (
-      await request('/settings/accurate', 'super_admin', 'PATCH', {
+      await request('/settings/accurate', 'super_admin', 'POST', {
         enabled: true,
         accurate: { mode: 'live' },
       })
@@ -308,7 +308,7 @@ test('encrypted settings require both credentials, sign requests and expose no s
   );
   assert.equal(
     (
-      await request('/settings/accurate', 'super_admin', 'PATCH', {
+      await request('/settings/accurate', 'super_admin', 'POST', {
         enabled: true,
         accurate: { mode: 'live', apiToken: token, signatureSecret },
       })
@@ -336,7 +336,7 @@ test('verified destination and versioned per-row mappings are restricted and inv
   assert.equal((await request('/accurate/masters?kind=customer', 'viewer')).status, 403);
   assert.equal(
     (
-      await request('/accurate/destinations/branch-test', 'finance', 'PUT', {
+      await request('/accurate/destinations/branch-test', 'finance', 'POST', {
         targetBranchId: '300',
       })
     ).status,
@@ -344,7 +344,7 @@ test('verified destination and versioned per-row mappings are restricted and inv
   );
   assert.equal(
     (
-      await request('/accurate/destinations/branch-test', 'super_admin', 'PUT', {
+      await request('/accurate/destinations/branch-test', 'super_admin', 'POST', {
         targetBranchId: '300',
       })
     ).status,
@@ -365,7 +365,7 @@ test('verified destination and versioned per-row mappings are restricted and inv
   const customer = await request(
     `/accurate/imports/${batch.id}/rows/${fixture.rowId}/mapping`,
     'finance',
-    'PUT',
+    'POST',
     { version: batch.version, kind: 'customer', masterId: '10' },
   );
   assert.equal(customer.status, 200, await customer.text());
@@ -374,7 +374,7 @@ test('verified destination and versioned per-row mappings are restricted and inv
       await request(
         `/accurate/imports/${batch.id}/rows/${fixture.rowId}/mapping`,
         'finance',
-        'PUT',
+        'POST',
         { version: batch.version, kind: 'item', itemId: 'line-1', masterId: '20' },
       )
     ).status,
@@ -386,7 +386,7 @@ test('verified destination and versioned per-row mappings are restricted and inv
       await request(
         `/accurate/imports/${batch.id}/rows/${fixture.rowId}/mapping`,
         'finance',
-        'PUT',
+        'POST',
         { version: batch.version, kind: 'item', itemId: 'line-1', masterId: '20' },
       )
     ).status,
@@ -551,7 +551,7 @@ test('business error HTTP 200 is a failure and credentials are masked', async ()
 });
 test('switching mode pauses frozen live delivery; old simulation jobs never become real writes', async () => {
   const fixture = await submit('LIVE-PAUSE');
-  await request('/settings/accurate', 'super_admin', 'PATCH', {
+  await request('/settings/accurate', 'super_admin', 'POST', {
     enabled: true,
     accurate: { mode: 'simulation' },
   });
@@ -563,7 +563,7 @@ test('switching mode pauses frozen live delivery; old simulation jobs never beco
   });
   assert.equal(invoice?.syncStatus, 'NEEDS_REVIEW');
   const simulation = await submit('SIM-BOUND');
-  await request('/settings/accurate', 'super_admin', 'PATCH', {
+  await request('/settings/accurate', 'super_admin', 'POST', {
     enabled: true,
     accurate: { mode: 'live' },
   });
@@ -736,9 +736,9 @@ test('adding a Finance item verifies and saves its mapping atomically; deleting 
   ).find((row) => row.action === 'accurate.mapping.select');
   assert.ok(log);
   const deleted = await request(
-    `${endpoint}/${encodeURIComponent(added.id)}`,
+    `${endpoint}/${encodeURIComponent(added.id)}/delete`,
     'finance',
-    'DELETE',
+    'POST',
     { version: saved.version },
   );
   assert.equal(deleted.status, 200);
@@ -761,7 +761,7 @@ test('simulation preview exposes the saved Accurate destination and mappings wit
   const fixture = await batchFixture('SIMULATION-MAPPING-READ');
   const beforeWrites = writes;
   try {
-    const changed = await request('/settings/accurate', 'super_admin', 'PATCH', {
+    const changed = await request('/settings/accurate', 'super_admin', 'POST', {
       enabled: true,
       accurate: { mode: 'simulation' },
     });
@@ -776,7 +776,7 @@ test('simulation preview exposes the saved Accurate destination and mappings wit
     );
     assert.equal(writes, beforeWrites);
   } finally {
-    const restored = await request('/settings/accurate', 'super_admin', 'PATCH', {
+    const restored = await request('/settings/accurate', 'super_admin', 'POST', {
       enabled: true,
       accurate: { mode: 'live' },
     });

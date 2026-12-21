@@ -57,32 +57,32 @@ test('company management requires an admin and enforces typed confirmation on de
   assert.equal(created.status, 201);
   const company = await created.json();
   const rename = { name: '  HTTP   Company Updated  ', expectedName: company.name };
-  assert.equal((await request(`/companies/${company.id}`, undefined, 'PATCH', rename)).status, 401);
-  assert.equal((await request(`/companies/${company.id}`, 'finance', 'PATCH', rename)).status, 403);
-  assert.equal((await request(`/companies/${company.id}`, 'viewer', 'PATCH', rename)).status, 403);
-  assert.equal((await request(`/companies/${company.id}`, 'super_admin', 'PATCH', { ...rename, name: ' ' })).status, 400);
-  assert.equal((await request(`/companies/${company.id}`, 'super_admin', 'PATCH', { ...rename, active: false })).status, 400);
-  assert.equal((await request(`/companies/${company.id}`, 'super_admin', 'PATCH', { ...rename, name: 'x'.repeat(101) })).status, 400);
-  assert.equal((await request(`/companies/${company.id}`, 'super_admin', 'PATCH', rename)).status, 200);
-  assert.equal((await request(`/companies/${company.id}`, 'super_admin', 'PATCH', rename)).status, 409);
+  assert.equal((await request(`/companies/${company.id}`, undefined, 'POST', rename)).status, 401);
+  assert.equal((await request(`/companies/${company.id}`, 'finance', 'POST', rename)).status, 403);
+  assert.equal((await request(`/companies/${company.id}`, 'viewer', 'POST', rename)).status, 403);
+  assert.equal((await request(`/companies/${company.id}`, 'super_admin', 'POST', { ...rename, name: ' ' })).status, 400);
+  assert.equal((await request(`/companies/${company.id}`, 'super_admin', 'POST', { ...rename, active: false })).status, 400);
+  assert.equal((await request(`/companies/${company.id}`, 'super_admin', 'POST', { ...rename, name: 'x'.repeat(101) })).status, 400);
+  assert.equal((await request(`/companies/${company.id}`, 'super_admin', 'POST', rename)).status, 200);
+  assert.equal((await request(`/companies/${company.id}`, 'super_admin', 'POST', rename)).status, 409);
   company.name = 'HTTP Company Updated';
-  assert.equal((await request(`/companies/${company.id}`, 'finance', 'DELETE', { confirmationName: company.name })).status, 403);
-  assert.equal((await request(`/companies/${company.id}`, 'super_admin', 'DELETE', { confirmationName: 'wrong' })).status, 400);
+  assert.equal((await request(`/companies/${company.id}/delete`, 'finance', 'POST', { confirmationName: company.name })).status, 403);
+  assert.equal((await request(`/companies/${company.id}/delete`, 'super_admin', 'POST', { confirmationName: 'wrong' })).status, 400);
   const settings = await (await request(`/settings?branchId=${company.id}`, 'super_admin')).json();
   assert.equal(settings.accurate.hasApiToken, false);
-  assert.equal((await request(`/companies/${company.id}`, 'super_admin', 'DELETE', { confirmationName: company.name })).status, 200);
+  assert.equal((await request(`/companies/${company.id}/delete`, 'super_admin', 'POST', { confirmationName: company.name })).status, 200);
 });
 
 test('simulation deletion endpoints require Finance access and strict confirmation payloads', async () => {
   for (const endpoint of ['/receipts/simulations/invoice-1', '/imports/missing/rows/missing/simulation']) {
-    assert.equal((await request(endpoint, undefined, 'DELETE', {})).status, 401);
-    assert.equal((await request(endpoint, 'viewer', 'DELETE', {})).status, 403);
-    assert.equal((await request(endpoint, 'finance', 'DELETE', {})).status, 400);
+    assert.equal((await request(endpoint + '/delete', undefined, 'POST', {})).status, 401);
+    assert.equal((await request(endpoint + '/delete', 'viewer', 'POST', {})).status, 403);
+    assert.equal((await request(endpoint + '/delete', 'finance', 'POST', {})).status, 400);
     const input = { token: 'a'.repeat(64), ...(endpoint.startsWith('/imports') ? { version: 1 } : {}) };
-    assert.equal((await request(endpoint, 'finance', 'DELETE', { ...input, force: true })).status, 400);
+    assert.equal((await request(endpoint + '/delete', 'finance', 'POST', { ...input, force: true })).status, 400);
   }
-  assert.equal((await request('/receipts/simulations/missing-invoice', 'finance', 'DELETE', { token: 'a'.repeat(64) })).status, 404);
-  assert.equal((await request('/imports/missing/rows/missing/simulation', 'finance', 'DELETE', { token: 'a'.repeat(64), version: 1 })).status, 404);
+  assert.equal((await request('/receipts/simulations/missing-invoice/delete', 'finance', 'POST', { token: 'a'.repeat(64) })).status, 404);
+  assert.equal((await request('/imports/missing/rows/missing/simulation/delete', 'finance', 'POST', { token: 'a'.repeat(64), version: 1 })).status, 404);
 });
 
 test('audit overview requires an admin session and validates pagination without changing the legacy endpoint', async () => {
@@ -355,7 +355,7 @@ test('secrets are encrypted, masked, and never returned; disabled integration bl
   assert.notEqual(encrypted, secret);
   assert.equal(decrypt(encrypted), secret);
   assert.equal(
-    (await request('/settings/accurate', 'super_admin', 'PATCH', { enabled: false, secret }))
+    (await request('/settings/accurate', 'super_admin', 'POST', { enabled: false, secret }))
       .status,
     200,
   );
@@ -363,12 +363,12 @@ test('secrets are encrypted, masked, and never returned; disabled integration bl
   assert.ok(!settings.includes(secret));
   assert.ok(!settings.includes(encrypted));
   assert.equal((await request('/invoices/invoice-2/sync', 'finance', 'POST')).status, 409);
-  await request('/settings/accurate', 'super_admin', 'PATCH', { enabled: true });
+  await request('/settings/accurate', 'super_admin', 'POST', { enabled: true });
 });
 test('branch destination cannot drift after invoice import', async () => {
   assert.equal(
     (
-      await request('/branches/branch-jakarta', 'super_admin', 'PATCH', {
+      await request('/branches/branch-jakarta', 'super_admin', 'POST', {
         name: 'Jakarta',
         accurateDatabaseId: 'other',
         accurateBranchId: 'OTHER',
@@ -387,12 +387,12 @@ test('retired invoice list export and bulk-sync routes are absent', async () => 
 });
 test('user suspension revokes existing sessions; audit contains login and operational actions', async () => {
   assert.equal(
-    (await request('/users/super_admin', 'super_admin', 'PATCH', { role: 'viewer', active: false }))
+    (await request('/users/super_admin', 'super_admin', 'POST', { role: 'viewer', active: false }))
       .status,
     409,
   );
   assert.equal(
-    (await request('/users/viewer', 'super_admin', 'PATCH', { role: 'viewer', active: false }))
+    (await request('/users/viewer', 'super_admin', 'POST', { role: 'viewer', active: false }))
       .status,
     200,
   );
@@ -406,7 +406,7 @@ test('user suspension revokes existing sessions; audit contains login and operat
   assert.ok(logs.some((l: { action: string }) => l.action === 'session.create'));
   assert.ok(logs.some((l: { action: string }) => l.action === 'user.update'));
   // Restore the viewer fixture so later role tests exercise 403, rather than an expired session.
-  await request('/users/viewer', 'super_admin', 'PATCH', { role: 'viewer', active: true });
+  await request('/users/viewer', 'super_admin', 'POST', { role: 'viewer', active: true });
   const restored = await request('/auth/sign-in/email', undefined, 'POST', {
     email: 'viewer@example.test',
     password,
@@ -448,7 +448,7 @@ test('admin creates users with real credential accounts and role changes revoke 
     .join('; ');
   assert.equal((await request('/me', 'newfinance')).status, 200);
   assert.equal(
-    (await request(`/users/${id}`, 'super_admin', 'PATCH', { role: 'viewer', active: true }))
+    (await request(`/users/${id}`, 'super_admin', 'POST', { role: 'viewer', active: true }))
       .status,
     200,
   );
@@ -456,11 +456,11 @@ test('admin creates users with real credential accounts and role changes revoke 
 });
 
 test('deleting users requires an admin, blocks self deletion and reports missing users', async () => {
-  assert.equal((await request('/users/missing-user', undefined, 'DELETE')).status, 401);
+  assert.equal((await request('/users/missing-user/delete', undefined, 'POST')).status, 401);
   for (const role of ['finance', 'viewer'])
-    assert.equal((await request('/users/missing-user', role, 'DELETE')).status, 403);
-  assert.equal((await request('/users/super_admin', 'super_admin', 'DELETE')).status, 409);
-  assert.equal((await request('/users/missing-user', 'super_admin', 'DELETE')).status, 404);
+    assert.equal((await request('/users/missing-user/delete', role, 'POST')).status, 403);
+  assert.equal((await request('/users/super_admin/delete', 'super_admin', 'POST')).status, 409);
+  assert.equal((await request('/users/missing-user/delete', 'super_admin', 'POST')).status, 404);
 });
 
 test('deleting a user removes credentials and sessions but preserves audit history', async () => {
@@ -484,7 +484,7 @@ test('deleting a user removes credentials and sessions but preserves audit histo
   await db
     .insert(auditLogs)
     .values({ id: auditId, actorId: id, action: 'fixture.previous-action' });
-  assert.equal((await request(`/users/${id}`, 'super_admin', 'DELETE')).status, 200);
+  assert.equal((await request(`/users/${id}/delete`, 'super_admin', 'POST')).status, 200);
   assert.equal(await db.query.user.findFirst({ where: eq(user.id, id) }), undefined);
   assert.equal((await db.select().from(account).where(eq(account.userId, id))).length, 0);
   assert.equal((await db.select().from(session).where(eq(session.userId, id))).length, 0);
@@ -503,7 +503,7 @@ test('deleting a user removes credentials and sessions but preserves audit histo
         value.action === 'user.delete' && value.actorId === 'super_admin' && value.entityId === id,
     ),
   );
-  assert.equal((await request(`/users/${id}`, 'super_admin', 'DELETE')).status, 404);
+  assert.equal((await request(`/users/${id}/delete`, 'super_admin', 'POST')).status, 404);
 });
 
 test('a user with upload history cannot be deleted, even after the batch is archived', async () => {
@@ -515,13 +515,13 @@ test('a user with upload history cannot be deleted, even after the batch is arch
   await db
     .insert(importBatches)
     .values({ id: batchId, branchId: 'branch-jakarta', uploaderId: id, status: 'ARCHIVED' });
-  const response = await request(`/users/${id}`, 'super_admin', 'DELETE');
+  const response = await request(`/users/${id}/delete`, 'super_admin', 'POST');
   assert.equal(response.status, 409);
   assert.match((await response.json()).error, /Nonaktifkan akun/);
   assert.ok(await db.query.user.findFirst({ where: eq(user.id, id) }));
   assert.ok(await db.query.importBatches.findFirst({ where: eq(importBatches.id, batchId) }));
   assert.equal(
-    (await request(`/users/${id}`, 'super_admin', 'PATCH', { role: 'finance', active: false }))
+    (await request(`/users/${id}`, 'super_admin', 'POST', { role: 'finance', active: false }))
       .status,
     200,
   );
@@ -639,7 +639,7 @@ test('bulk PDF and XLSX upload creates preview only, with no invoice or job writ
 });
 test('Accounting review is versioned and submit requires explicit confirmation', async () => {
   const pdf = importBatch.rows.find((r: any) => r.candidate.sourceFormat === 'PDF');
-  const review = await request(`/imports/${importBatch.id}/rows/${pdf.id}`, 'finance', 'PATCH', {
+  const review = await request(`/imports/${importBatch.id}/rows/${pdf.id}`, 'finance', 'POST', {
     version: importBatch.version,
     businessStatus: 'CLOSED',
   });
@@ -701,7 +701,7 @@ test('reuploading the same receipt is identified by invoice identity even under 
   const reviewed = await request(
     `/imports/${batch.id}/rows/${batch.rows[0].id}`,
     'finance',
-    'PATCH',
+    'POST',
     { version: batch.version, businessStatus: 'CLOSED' },
   );
   batch = await reviewed.json();
@@ -798,17 +798,17 @@ test('Excel source preview is authenticated and deletion blocks a later submit',
   assert.equal(source.sheets[0].rows.find((r: any) => r.number === 4).cells[2], 'Invoice No');
   assert.ok(
     [401, 403].includes(
-      (await request(`/imports/${batch.id}`, 'viewer', 'DELETE', { version: batch.version }))
+      (await request(`/imports/${batch.id}/delete`, 'viewer', 'POST', { version: batch.version }))
         .status,
     ),
   );
   assert.equal(
-    (await request(`/imports/${batch.id}`, 'finance', 'DELETE', { version: batch.version + 1 }))
+    (await request(`/imports/${batch.id}/delete`, 'finance', 'POST', { version: batch.version + 1 }))
       .status,
     409,
   );
   assert.equal(
-    (await request(`/imports/${batch.id}`, 'finance', 'DELETE', { version: batch.version })).status,
+    (await request(`/imports/${batch.id}/delete`, 'finance', 'POST', { version: batch.version })).status,
     200,
   );
   const history = await (await request('/imports', 'finance')).json();
@@ -864,7 +864,7 @@ test('Excel package requires audited exact-value service breakdown before submit
   ];
   assert.equal(
     (
-      await request(url, 'finance', 'PATCH', {
+      await request(url, 'finance', 'POST', {
         version: batch.version,
         parentLineId: parent.id,
         items: [{ ...items[0], tax: 14866 }, items[1]],
@@ -872,7 +872,7 @@ test('Excel package requires audited exact-value service breakdown before submit
     ).status,
     422,
   );
-  const save = await request(url, 'finance', 'PATCH', {
+  const save = await request(url, 'finance', 'POST', {
     version: batch.version,
     parentLineId: parent.id,
     items,
@@ -894,7 +894,7 @@ test('Excel package requires audited exact-value service breakdown before submit
   assert.equal(batch.rows[0].candidate.packageParents[0].name, 'Custom Package Contoh');
   assert.equal(
     (
-      await request(url, 'finance', 'PATCH', {
+      await request(url, 'finance', 'POST', {
         version: oldVersion,
         parentLineId: parent.id,
         items,
@@ -910,13 +910,13 @@ test('Excel package requires audited exact-value service breakdown before submit
   assert.equal(sent.status, 200);
   const submitted = await sent.json();
   assert.equal(
-    (await request(`/imports/${batch.id}`, 'finance', 'DELETE', { version: submitted.version }))
+    (await request(`/imports/${batch.id}/delete`, 'finance', 'POST', { version: submitted.version }))
       .status,
     409,
   );
   assert.equal(
     (
-      await request(url, 'finance', 'PATCH', {
+      await request(url, 'finance', 'POST', {
         version: submitted.version,
         parentLineId: parent.id,
         items,
@@ -997,13 +997,13 @@ test('source and history pagination are bounded; Accounting inspection persists 
   assert.ok(history.total > 2);
   const row = batch.rows[0];
   assert.equal(row.candidate.accountingReviewedAt, undefined);
-  const mark = await request(`/imports/${batch.id}/rows/${row.id}/reviewed`, 'finance', 'PATCH', {
+  const mark = await request(`/imports/${batch.id}/rows/${row.id}/reviewed`, 'finance', 'POST', {
     version: batch.version,
   });
   assert.equal(mark.status, 200);
   batch = await mark.json();
   assert.ok(batch.rows[0].candidate.accountingReviewedAt);
-  const changed = await request(`/imports/${batch.id}/rows/${row.id}`, 'finance', 'PATCH', {
+  const changed = await request(`/imports/${batch.id}/rows/${row.id}`, 'finance', 'POST', {
     version: batch.version,
     businessStatus: 'OPEN',
   });
@@ -1067,13 +1067,13 @@ test('draft file removal is versioned, preserves other files, and cannot submit 
     jobsBefore = (await db.select().from(jobs)).length;
   assert.equal(
     (
-      await request(`/imports/${batch.id}/files/${target.id}`, 'finance', 'DELETE', {
+      await request(`/imports/${batch.id}/files/${target.id}/delete`, 'finance', 'POST', {
         version: batch.version + 1,
       })
     ).status,
     409,
   );
-  const deleted = await request(`/imports/${batch.id}/files/${target.id}`, 'finance', 'DELETE', {
+  const deleted = await request(`/imports/${batch.id}/files/${target.id}/delete`, 'finance', 'POST', {
     version: batch.version,
   });
   assert.equal(deleted.status, 200, await deleted.clone().text());
@@ -1087,7 +1087,7 @@ test('draft file removal is versioned, preserves other files, and cannot submit 
   assert.equal((await db.select().from(jobs)).length, jobsBefore);
   assert.equal(
     (
-      await request(`/imports/${batch.id}/rows/${removed.id}`, 'finance', 'PATCH', {
+      await request(`/imports/${batch.id}/rows/${removed.id}`, 'finance', 'POST', {
         version: batch.version,
         businessStatus: 'CLOSED',
       })
@@ -1096,7 +1096,7 @@ test('draft file removal is versioned, preserves other files, and cannot submit 
   );
   assert.equal(
     (
-      await request(`/imports/${batch.id}/rows/${removed.id}/reviewed`, 'finance', 'PATCH', {
+      await request(`/imports/${batch.id}/rows/${removed.id}/reviewed`, 'finance', 'POST', {
         version: batch.version,
       })
     ).status,
@@ -1113,9 +1113,9 @@ test('draft file removal is versioned, preserves other files, and cannot submit 
     400,
   );
   const last = await request(
-    `/imports/${batch.id}/files/${batch.files[0].id}`,
+    `/imports/${batch.id}/files/${batch.files[0].id}/delete`,
     'finance',
-    'DELETE',
+    'POST',
     { version: batch.version },
   );
   assert.equal(last.status, 200);
@@ -1127,9 +1127,9 @@ test('draft file removal is versioned, preserves other files, and cannot submit 
   assert.equal(
     (
       await request(
-        `/imports/${importBatch.id}/files/${importBatch.files[0].id}`,
+        `/imports/${importBatch.id}/files/${importBatch.files[0].id}/delete`,
         'finance',
-        'DELETE',
+        'POST',
         { version: importBatch.version },
       )
     ).status,
@@ -1156,7 +1156,7 @@ test('draft item corrections preserve source, audit changes, and reject unsafe e
   const count = (await db.select().from(invoices)).length,
     jobCount = (await db.select().from(jobs)).length;
   batch = await (
-    await request(`/imports/${batch.id}/rows/${row.id}/reviewed`, 'finance', 'PATCH', {
+    await request(`/imports/${batch.id}/rows/${row.id}/reviewed`, 'finance', 'POST', {
       version: batch.version,
     })
   ).json();
@@ -1170,12 +1170,12 @@ test('draft item corrections preserve source, audit changes, and reject unsafe e
     reason: 'Harga diperiksa dari sumber asli',
   };
   assert.equal(
-    (await request(endpoint, 'viewer', 'PATCH', { version: batch.version, ...fields })).status,
+    (await request(endpoint, 'viewer', 'POST', { version: batch.version, ...fields })).status,
     403,
   );
   assert.equal(
     (
-      await request(endpoint, 'finance', 'PATCH', {
+      await request(endpoint, 'finance', 'POST', {
         version: batch.version,
         ...fields,
         unitPrice: 500450,
@@ -1185,7 +1185,7 @@ test('draft item corrections preserve source, audit changes, and reject unsafe e
   );
   assert.equal(
     (
-      await request(endpoint, 'finance', 'PATCH', {
+      await request(endpoint, 'finance', 'POST', {
         version: batch.version,
         ...fields,
         discountPercent: 66.6999671,
@@ -1194,12 +1194,12 @@ test('draft item corrections preserve source, audit changes, and reject unsafe e
     422,
   );
   assert.equal(
-    (await request(endpoint, 'finance', 'PATCH', { version: batch.version, ...fields, total: 0 }))
+    (await request(endpoint, 'finance', 'POST', { version: batch.version, ...fields, total: 0 }))
       .status,
     400,
   );
   const oldVersion = batch.version;
-  const corrected = await request(endpoint, 'finance', 'PATCH', {
+  const corrected = await request(endpoint, 'finance', 'POST', {
     version: batch.version,
     ...fields,
     unitPrice: 500450,
@@ -1229,7 +1229,7 @@ test('draft item corrections preserve source, audit changes, and reject unsafe e
   );
   assert.equal(
     (
-      await request(endpoint, 'finance', 'PATCH', {
+      await request(endpoint, 'finance', 'POST', {
         version: oldVersion,
         ...fields,
         discountPercent: 70,
@@ -1239,7 +1239,7 @@ test('draft item corrections preserve source, audit changes, and reject unsafe e
   );
   assert.equal((await db.select().from(invoices)).length, count);
   assert.equal((await db.select().from(jobs)).length, jobCount);
-  const fixed = await request(endpoint, 'finance', 'PATCH', {
+  const fixed = await request(endpoint, 'finance', 'POST', {
     version: batch.version,
     ...fields,
     discountPercent: 70,
@@ -1283,7 +1283,7 @@ test('draft item corrections preserve source, audit changes, and reject unsafe e
   assert.equal(submit.status, 200, await submit.clone().text());
   batch = await submit.json();
   assert.equal(
-    (await request(endpoint, 'finance', 'PATCH', { version: batch.version, ...fields })).status,
+    (await request(endpoint, 'finance', 'POST', { version: batch.version, ...fields })).status,
     409,
   );
 });
@@ -1296,7 +1296,7 @@ test('percentage item edits round discount and tax, audit the rates and retain s
     original = row.candidate.items[0];
   const endpoint = `/imports/${batch.id}/rows/${row.id}/items/${encodeURIComponent(original.id)}`;
   batch = await (
-    await request(`/imports/${batch.id}/rows/${row.id}/reviewed`, 'finance', 'PATCH', {
+    await request(`/imports/${batch.id}/rows/${row.id}/reviewed`, 'finance', 'POST', {
       version: batch.version,
     })
   ).json();
@@ -1316,14 +1316,14 @@ test('percentage item edits round discount and tax, audit the rates and retain s
     { discountPercent: 5.1234567 },
     { taxPercent: 11.1234567 },
   ]) {
-    const response = await request(endpoint, 'finance', 'PATCH', {
+    const response = await request(endpoint, 'finance', 'POST', {
       version: batch.version,
       ...fields,
       ...invalid,
     });
     assert.ok([400, 422].includes(response.status));
   }
-  const response = await request(endpoint, 'finance', 'PATCH', {
+  const response = await request(endpoint, 'finance', 'POST', {
     version: batch.version,
     ...fields,
   });
@@ -1392,7 +1392,7 @@ test('name-only Excel correction preserves exact nominal discount when its perce
   const saved = await request(
     `/imports/${batch.id}/rows/${row.id}/items/${encodeURIComponent(item.id)}`,
     'finance',
-    'PATCH',
+    'POST',
     {
       version: batch.version,
       name: 'Nama layanan diperbaiki',
@@ -1486,7 +1486,7 @@ test(
     const patch = await request(
       `/imports/${batch.id}/rows/${row.id}/items/${encodeURIComponent(item.id)}`,
       'finance',
-      'PATCH',
+      'POST',
       {
         version: batch.version,
         name: 'Glow Skin Booster corrected',
@@ -1501,7 +1501,7 @@ test(
     assert.equal(batch.rows[0].candidate.items[0].discount, item.discount);
     assert.equal(batch.rows[0].candidate.items[0].unitPrice, 1801801.75);
     assert.ok(batch.rows[0].errors.some((e: string) => e.includes('OCR')));
-    const status = await request(`/imports/${batch.id}/rows/${row.id}`, 'finance', 'PATCH', {
+    const status = await request(`/imports/${batch.id}/rows/${row.id}`, 'finance', 'POST', {
       version: batch.version,
       businessStatus: 'CLOSED',
     });
@@ -1510,7 +1510,7 @@ test(
     const reviewed = await request(
       `/imports/${batch.id}/rows/${row.id}/reviewed`,
       'finance',
-      'PATCH',
+      'POST',
       { version: batch.version },
     );
     assert.equal(reviewed.status, 200);
@@ -1568,7 +1568,7 @@ test('manual package accepts tax percent, reconciles small rounding and audits e
   };
   assert.equal(
     (
-      await request(endpoint, 'finance', 'PATCH', {
+      await request(endpoint, 'finance', 'POST', {
         version: batch.version,
         parentLineId: parent.id,
         items: [{ ...input, unitPrice: 2382321 }],
@@ -1576,7 +1576,7 @@ test('manual package accepts tax percent, reconciles small rounding and audits e
     ).status,
     422,
   );
-  const saved = await request(endpoint, 'finance', 'PATCH', {
+  const saved = await request(endpoint, 'finance', 'POST', {
     version: batch.version,
     parentLineId: parent.id,
     items: [input],
@@ -1772,7 +1772,7 @@ test('draft item deletion undoes an incorrect addition, preserves the source and
   const reviewed = await request(
     `/imports/${batch.id}/rows/${row.id}/reviewed`,
     'finance',
-    'PATCH',
+    'POST',
     { version: batch.version },
   );
   assert.equal(reviewed.status, 200);
@@ -1780,18 +1780,18 @@ test('draft item deletion undoes an incorrect addition, preserves the source and
   const stamp = batch.rows[0].candidate.accountingReviewedAt,
     version = batch.version;
   const endpoint = `/imports/${batch.id}/rows/${row.id}/items/${encodeURIComponent(item.id)}`;
-  assert.equal((await request(endpoint, 'viewer', 'DELETE', { version })).status, 403);
+  assert.equal((await request(endpoint + '/delete', 'viewer', 'POST', { version })).status, 403);
   assert.equal(
-    (await request(endpoint, 'finance', 'DELETE', { version: version - 1 })).status,
+    (await request(endpoint + '/delete', 'finance', 'POST', { version: version - 1 })).status,
     409,
   );
-  assert.equal((await request(endpoint, 'finance', 'DELETE', { version, total: 0 })).status, 400);
+  assert.equal((await request(endpoint + '/delete', 'finance', 'POST', { version, total: 0 })).status, 400);
   assert.equal(
     (
       await request(
-        `/imports/${batch.id}/rows/missing/items/${encodeURIComponent(item.id)}`,
+        `/imports/${batch.id}/rows/missing/items/${encodeURIComponent(item.id)}/delete`,
         'finance',
-        'DELETE',
+        'POST',
         { version },
       )
     ).status,
@@ -1799,13 +1799,13 @@ test('draft item deletion undoes an incorrect addition, preserves the source and
   );
   assert.equal(
     (
-      await request(`/imports/${batch.id}/rows/${row.id}/items/unknown`, 'finance', 'DELETE', {
+      await request(`/imports/${batch.id}/rows/${row.id}/items/unknown/delete`, 'finance', 'POST', {
         version,
       })
     ).status,
     404,
   );
-  const deleted = await request(endpoint, 'finance', 'DELETE', { version });
+  const deleted = await request(endpoint + '/delete', 'finance', 'POST', { version });
   assert.equal(deleted.status, 200, await deleted.clone().text());
   batch = await deleted.json();
   assert.equal(batch.version, version + 1);
@@ -1831,9 +1831,9 @@ test('draft item deletion undoes an incorrect addition, preserves the source and
     assert.deepEqual(batch.rows[0].candidate[field], original[field], field);
   assert.equal((await db.select().from(invoices)).length, invoiceCount);
   assert.equal((await db.select().from(jobs)).length, jobCount);
-  assert.equal((await request(endpoint, 'finance', 'DELETE', { version })).status, 409);
+  assert.equal((await request(endpoint + '/delete', 'finance', 'POST', { version })).status, 409);
   assert.equal(
-    (await request(endpoint, 'finance', 'DELETE', { version: batch.version })).status,
+    (await request(endpoint + '/delete', 'finance', 'POST', { version: batch.version })).status,
     404,
   );
   const logs = await db.select().from(auditLogs).where(eq(auditLogs.action, 'import.item.delete'));
@@ -1859,9 +1859,9 @@ test('draft item deletion undoes an incorrect addition, preserves the source and
   assert.equal(
     (
       await request(
-        `/imports/${batch.id}/rows/${row.id}/items/${encodeURIComponent(original.items[0].id)}`,
+        `/imports/${batch.id}/rows/${row.id}/items/${encodeURIComponent(original.items[0].id)}/delete`,
         'finance',
-        'DELETE',
+        'POST',
         { version: batch.version },
       )
     ).status,
@@ -1883,9 +1883,9 @@ test('source items including the last line may be removed from a draft but sourc
   const row = batch.rows[0];
   for (const item of row.candidate.items) {
     const response = await request(
-      `/imports/${batch.id}/rows/${row.id}/items/${encodeURIComponent(item.id)}`,
+      `/imports/${batch.id}/rows/${row.id}/items/${encodeURIComponent(item.id)}/delete`,
       'finance',
-      'DELETE',
+      'POST',
       { version: batch.version },
     );
     assert.equal(response.status, 200);
@@ -1934,21 +1934,21 @@ test('nominal discount API inputs preserve source totals and reject dual or exce
     discountAmount: original.discount,
     reason: 'Confirmed nominal source discount',
   };
-  assert.equal((await request(endpoint, 'viewer', 'PATCH', fields)).status, 403);
+  assert.equal((await request(endpoint, 'viewer', 'POST', fields)).status, 403);
   assert.equal(
-    (await request(endpoint, 'finance', 'PATCH', { ...fields, discountPercent: 70 })).status,
+    (await request(endpoint, 'finance', 'POST', { ...fields, discountPercent: 70 })).status,
     400,
   );
   assert.equal(
     (
-      await request(endpoint, 'finance', 'PATCH', {
+      await request(endpoint, 'finance', 'POST', {
         ...fields,
         discountAmount: original.quantity * original.unitPrice + 1,
       })
     ).status,
     422,
   );
-  const result = await request(endpoint, 'finance', 'PATCH', fields);
+  const result = await request(endpoint, 'finance', 'POST', fields);
   assert.equal(result.status, 200, await result.clone().text());
   batch = await result.json();
   assert.equal(batch.rows[0].candidate.items[0].discount, original.discount);
@@ -1978,9 +1978,9 @@ test('package extraction exceptions require a reason, exact financials, authoriz
     version: batch.version,
     exceptionReason: 'Source detail reconciled and verified against the original document',
   };
-  assert.equal((await request(endpoint, 'viewer', 'PATCH', input)).status, 403);
+  assert.equal((await request(endpoint, 'viewer', 'POST', input)).status, 403);
   assert.equal(
-    (await request(endpoint, 'finance', 'PATCH', { ...input, exceptionReason: 'short' })).status,
+    (await request(endpoint, 'finance', 'POST', { ...input, exceptionReason: 'short' })).status,
     400,
   );
   const modified = {
@@ -1990,9 +1990,9 @@ test('package extraction exceptions require a reason, exact financials, authoriz
     ),
   };
   await db.update(importRows).set({ candidate: modified }).where(eq(importRows.id, row.id));
-  assert.equal((await request(endpoint, 'finance', 'PATCH', input)).status, 422);
+  assert.equal((await request(endpoint, 'finance', 'POST', input)).status, 422);
   await db.update(importRows).set({ candidate }).where(eq(importRows.id, row.id));
-  const approved = await request(endpoint, 'finance', 'PATCH', input);
+  const approved = await request(endpoint, 'finance', 'POST', input);
   assert.equal(approved.status, 200, await approved.clone().text());
   batch = await approved.json();
   assert.deepEqual(batch.rows[0].errors, []);
@@ -2000,7 +2000,7 @@ test('package extraction exceptions require a reason, exact financials, authoriz
   assert.deepEqual(batch.rows[0].candidate.errors, [parserError]);
   assert.equal(batch.rows[0].candidate.reviewException.actorId, 'finance');
   assert.equal(batch.rows[0].candidate.reviewException.reason, input.exceptionReason);
-  assert.equal((await request(endpoint, 'finance', 'PATCH', input)).status, 409);
+  assert.equal((await request(endpoint, 'finance', 'POST', input)).status, 409);
   const logs = await db
     .select()
     .from(auditLogs)
@@ -2011,7 +2011,7 @@ test('package extraction exceptions require a reason, exact financials, authoriz
   const edit = await request(
     `/imports/${batch.id}/rows/${row.id}/items/${encodeURIComponent(first.id)}`,
     'finance',
-    'PATCH',
+    'POST',
     {
       version: batch.version,
       name: first.name + ' corrected',
@@ -2025,7 +2025,7 @@ test('package extraction exceptions require a reason, exact financials, authoriz
   assert.equal(batch.rows[0].exceptionReview.accepted, false);
   assert.equal(batch.rows[0].candidate.reviewException, undefined);
   assert.ok(batch.rows[0].errors.includes(parserError));
-  const acceptedAgain = await request(endpoint, 'finance', 'PATCH', {
+  const acceptedAgain = await request(endpoint, 'finance', 'POST', {
     ...input,
     version: batch.version,
   });
@@ -2126,10 +2126,10 @@ test('uploaded simulated invoices continue through receipt review with a disable
     assert.equal(uploaded.status, 201, await uploaded.clone().text());
     let batch = preview.parse(await uploaded.json());
     const rowId = batch.rows[0].id;
-    const reviewed = await request('/imports/' + batch.id + '/rows/' + rowId, 'finance', 'PATCH', { version: batch.version, businessStatus: 'CLOSED' });
+    const reviewed = await request('/imports/' + batch.id + '/rows/' + rowId, 'finance', 'POST', { version: batch.version, businessStatus: 'CLOSED' });
     assert.equal(reviewed.status, 200, await reviewed.clone().text());
     batch = preview.parse(await reviewed.json());
-    const confirmed = await request('/imports/' + batch.id + '/rows/' + rowId + '/reviewed', 'finance', 'PATCH', { version: batch.version });
+    const confirmed = await request('/imports/' + batch.id + '/rows/' + rowId + '/reviewed', 'finance', 'POST', { version: batch.version });
     assert.equal(confirmed.status, 200, await confirmed.clone().text());
     batch = preview.parse(await confirmed.json());
     const submitted = await request('/imports/' + batch.id + '/submit', 'finance', 'POST', { version: batch.version, rowIds: [rowId], accountingReviewed: true });
@@ -2168,7 +2168,7 @@ test('uploaded simulated invoices continue through receipt review with a disable
     const updated = await receiptsService.receiptOverview({ search: invoice.number, branch: invoice.branchId, status: '', page: 1, pageSize: 25 });
     const deleteToken = updated.items[0].simulationDeletion?.token;
     assert.ok(deleteToken);
-    const removed = await request('/receipts/simulations/' + invoice.id, 'finance', 'DELETE', { token: deleteToken });
+    const removed = await request('/receipts/simulations/' + invoice.id + '/delete', 'finance', 'POST', { token: deleteToken });
     assert.equal(removed.status, 200, await removed.clone().text());
     assert.equal((await request('/receipts/' + draftIdentity.id, 'finance')).status, 404);
     assert.equal((await receiptsService.receiptOverview({ search: invoice.number, branch: invoice.branchId, status: '', page: 1, pageSize: 25 })).total, 0);

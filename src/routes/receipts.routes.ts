@@ -45,8 +45,8 @@ receiptsRouter.post(
   validate({ params: receiptIdParams, body: receiptSyncResolveInput }),
   receiptSync.resolve,
 );
-receiptsRouter.delete(
-  '/simulations/:invoiceId',
+receiptsRouter.post(
+  '/simulations/:invoiceId/delete',
   requireMenu('recap.receipts'),
   validate({ params: simulationInvoiceParams, body: simulationDeleteInput }),
   removeReceipt,
@@ -75,7 +75,7 @@ receiptsRouter.get(
   validate({ query: receiptAccountQuery }),
   receipts.accounts,
 );
-receiptsRouter.put(
+receiptsRouter.post(
   '/mappings',
   requireMenu('recap.settings', 'command.settings'),
   validate({ body: receiptMappingInput }),
@@ -111,7 +111,7 @@ receiptsRouter.post(
   validate({ params: receiptIdParams, body: receiptSubmitInput }),
   receipts.submit,
 );
-receiptsRouter.put(
+receiptsRouter.post(
   '/:id',
   requireMenu('recap.receipts'),
   validate({ params: receiptIdParams, body: receiptDraftInput }),

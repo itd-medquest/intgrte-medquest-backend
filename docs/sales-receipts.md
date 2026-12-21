@@ -87,10 +87,10 @@ Super Admin dan Finance dapat mengoperasikan penerimaan. Mapping hanya dapat dis
 | GET /api/receipts                      | Riwayat, ringkasan, pencarian, filter, pagination                   |
 | GET /api/receipts/configuration        | Mapping dan tujuan dalam database aktif                             |
 | GET /api/receipts/accounts             | Pencarian master kas/bank atau beban                                |
-| PUT /api/receipts/mappings             | Mapping akun berversi                                               |
+| POST /api/receipts/mappings            | Mapping akun berversi                                               |
 | POST /api/receipts/drafts              | Prepare draft idempotent                                            |
 | GET /api/receipts/:id                  | Detail, saldo terbaru untuk draft, serta aksi yang tersedia         |
-| PUT /api/receipts/:id                  | Simpan draft berversi                                               |
+| POST /api/receipts/:id                 | Simpan draft berversi                                               |
 | POST /api/receipts/:id/submit          | Konfirmasi dan antrekan payload final                               |
 | POST /api/receipts/:id/check           | Rekonsiliasi hasil melalui pembacaan vendor                         |
 | POST /api/receipts/:id/reopen          | Kembali ke draft jika upaya belum dimulai atau ditolak secara pasti |

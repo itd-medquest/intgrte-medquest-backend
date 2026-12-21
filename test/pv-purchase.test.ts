@@ -196,10 +196,10 @@ before(async () => {
       .getSetCookie()
       .map((value) => value.split(';')[0])
       .join('; ');
-    await ok(await request('/profile', id, 'PATCH', { employeeCode: id, expectedVersion: 0 }));
+    await ok(await request('/profile', id, 'POST', { employeeCode: id, expectedVersion: 0 }));
   }
   await ok(
-    await request('/payment-vouchers/assignments/checker', 'admin', 'PUT', {
+    await request('/payment-vouchers/assignments/checker', 'admin', 'POST', {
       version: 0,
       menus: ['pvApprovals'],
       scopes: [{ companyId: 'pt', department: 'Umum', roles: ['checker'] }],
@@ -325,11 +325,11 @@ async function review(voucher: Voucher, service = false, finishApproval = true) 
     },
   };
   await ok(
-    await request(`/payment-vouchers/vouchers/${voucher.id}/purchase`, 'outsider', 'PATCH', input),
+    await request(`/payment-vouchers/vouchers/${voucher.id}/purchase`, 'outsider', 'POST', input),
     403,
   );
   const missing = await ok(
-    await request(`/payment-vouchers/vouchers/${voucher.id}/purchase`, 'checker', 'PATCH', {
+    await request(`/payment-vouchers/vouchers/${voucher.id}/purchase`, 'checker', 'POST', {
       ...input,
       commandId: randomUUID(),
       review: {
@@ -348,7 +348,7 @@ async function review(voucher: Voucher, service = false, finishApproval = true) 
   assert.match(missing.error, /Kuantitas barang\/jasa harus lebih dari 0/);
   assert.doesNotMatch(missing.error, /Too small|review\.lines\.[123]\.quantity/);
   await ok(
-    await request(`/payment-vouchers/vouchers/${voucher.id}/purchase`, 'checker', 'PATCH', {
+    await request(`/payment-vouchers/vouchers/${voucher.id}/purchase`, 'checker', 'POST', {
       ...input,
       commandId: randomUUID(),
       review: {
@@ -362,10 +362,10 @@ async function review(voucher: Voucher, service = false, finishApproval = true) 
   );
   assert.equal(await processOnePurchase(), false);
   await ok(
-    await request(`/payment-vouchers/vouchers/${voucher.id}/purchase`, 'checker', 'PATCH', input),
+    await request(`/payment-vouchers/vouchers/${voucher.id}/purchase`, 'checker', 'POST', input),
   );
   await ok(
-    await request(`/payment-vouchers/vouchers/${voucher.id}/purchase`, 'checker', 'PATCH', input),
+    await request(`/payment-vouchers/vouchers/${voucher.id}/purchase`, 'checker', 'POST', input),
   );
   assert.equal(
     (await snapshot()).vouchers.find((row) => row.id === voucher.id)!.purchaseRevision,
@@ -374,7 +374,7 @@ async function review(voucher: Voucher, service = false, finishApproval = true) 
   assert.equal(await processOnePurchase(), false);
   const saved = (await snapshot()).vouchers.find((row) => row.id === voucher.id)!;
   await ok(
-    await request(`/payment-vouchers/vouchers/${voucher.id}/purchase`, 'checker', 'PATCH', {
+    await request(`/payment-vouchers/vouchers/${voucher.id}/purchase`, 'checker', 'POST', {
       ...input,
       commandId: randomUUID(),
       expectedRevision: 1,
@@ -566,7 +566,7 @@ test('Checked by can add/remove rows and edit signed expenses; PV totals update 
     review: { vendorId, formNumber, invoiceNumber, date, paymentTerm, description, lines },
   };
   const path = `/payment-vouchers/vouchers/${saved.id}/purchase`;
-  await ok(await request(path, 'checker', 'PATCH', input));
+  await ok(await request(path, 'checker', 'POST', input));
   const updated = (await snapshot()).vouchers.find((row) => row.id === saved.id)!;
   assert.equal(updated.purchaseRevision, 2);
   assert.equal(updated.total, 1980000);
@@ -579,7 +579,7 @@ test('Checked by can add/remove rows and edit signed expenses; PV totals update 
   );
   assert.match(updated.history.at(-1)!.note!, /Total PV Rp 2\.170\.000 menjadi Rp 1\.980\.000/);
   await ok(
-    await request(path, 'checker', 'PATCH', {
+    await request(path, 'checker', 'POST', {
       ...input,
       commandId: randomUUID(),
       expectedRevision: 2,
@@ -589,14 +589,14 @@ test('Checked by can add/remove rows and edit signed expenses; PV totals update 
     (await snapshot()).vouchers.find((row) => row.id === saved.id)!.history,
     updated.history,
   );
-  await ok(await request(path, 'checker', 'PATCH', { ...input, commandId: randomUUID() }), 409);
+  await ok(await request(path, 'checker', 'POST', { ...input, commandId: randomUUID() }), 409);
   await ok(await approve(updated, 'checker'));
   const changed = {
     ...input.review,
     lines: lines.map((line) => (line.rowId === 'vat' ? { ...line, amount: 310000 } : line)),
   };
   await ok(
-    await request(path, 'checker', 'PATCH', {
+    await request(path, 'checker', 'POST', {
       ...input,
       commandId: randomUUID(),
       expectedRevision: 2,

@@ -180,7 +180,7 @@ before(async () => {
   base = 'http://127.0.0.1:' + address.port;
   await login('admin');
   await ok(
-    await request('/profile', 'admin', 'PATCH', { employeeCode: 'ADMIN', expectedVersion: 0 }),
+    await request('/profile', 'admin', 'POST', { employeeCode: 'ADMIN', expectedVersion: 0 }),
   );
 });
 after(async () => {
@@ -204,7 +204,7 @@ test('currency precision, mixed-invoice rejection and manual funding banks persi
     recorded: [{ id: 'usd-charge', description: 'Subscription', amount: 212.1 }],
     paid: [],
   };
-  const mixed = await request('/payment-vouchers/vouchers/' + created.id, 'admin', 'PATCH', {
+  const mixed = await request('/payment-vouchers/vouchers/' + created.id, 'admin', 'POST', {
     ...created.input,
     commandId: randomUUID(),
     expectedVersion: 1,
@@ -229,7 +229,7 @@ test('currency precision, mixed-invoice rejection and manual funding banks persi
   ]) {
     assert.equal(
       (
-        await request('/payment-vouchers/vouchers/' + created.id, 'admin', 'PATCH', {
+        await request('/payment-vouchers/vouchers/' + created.id, 'admin', 'POST', {
           ...created.input,
           commandId: randomUUID(),
           expectedVersion: 1,
@@ -241,7 +241,7 @@ test('currency precision, mixed-invoice rejection and manual funding banks persi
     );
   }
   await ok(
-    await request('/payment-vouchers/vouchers/' + created.id, 'admin', 'PATCH', {
+    await request('/payment-vouchers/vouchers/' + created.id, 'admin', 'POST', {
       ...created.input,
       commandId: randomUUID(),
       expectedVersion: 1,
@@ -252,7 +252,7 @@ test('currency precision, mixed-invoice rejection and manual funding banks persi
   );
   const second = await create('INV-CURRENCY-EUR', 'pt-a', 'admin', undefined, false);
   await ok(
-    await request('/payment-vouchers/vouchers/' + second.id, 'admin', 'PATCH', {
+    await request('/payment-vouchers/vouchers/' + second.id, 'admin', 'POST', {
       ...second.input,
       commandId: randomUUID(),
       expectedVersion: 1,
@@ -348,7 +348,7 @@ test('currency precision, mixed-invoice rejection and manual funding banks persi
 test('CNY draft preserves yuan and fen without conversion', async () => {
   const draft = await create('INV-CURRENCY-CNY', 'pt-a', 'admin', undefined, false);
   await ok(
-    await request('/payment-vouchers/vouchers/' + draft.id, 'admin', 'PATCH', {
+    await request('/payment-vouchers/vouchers/' + draft.id, 'admin', 'POST', {
       ...draft.input,
       commandId: randomUUID(),
       expectedVersion: 1,

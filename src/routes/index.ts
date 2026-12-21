@@ -28,7 +28,7 @@ import {
 export const apiRouter = Router();
 apiRouter.get('/me', system.me);
 apiRouter.get('/profile', profile.get);
-apiRouter.patch('/profile', validate({body:updateProfileInput}), profile.update);
+apiRouter.post('/profile', validate({body:updateProfileInput}), profile.update);
 apiRouter.get(
   '/branches',
   requireMenu(
@@ -47,19 +47,19 @@ apiRouter.post(
   validate({ body: companyCreateSchema }),
   companies.create,
 );
-apiRouter.patch(
+apiRouter.post(
   '/companies/:id',
   requireMenu('recap.settings', 'command.settings'),
   validate({ params: companyParamsSchema, body: companyRenameSchema }),
   companies.rename,
 );
-apiRouter.delete(
-  '/companies/:id',
+apiRouter.post(
+  '/companies/:id/delete',
   requireMenu('recap.settings', 'command.settings'),
   validate({ params: companyParamsSchema, body: companyDeleteSchema }),
   companies.remove,
 );
-apiRouter.patch(
+apiRouter.post(
   '/branches/:id',
   requireMenu('recap.settings', 'command.settings'),
   validate({ params: idParamsSchema, body: branchMappingSchema }),

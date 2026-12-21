@@ -495,7 +495,7 @@ test('finance can prepare, create and map a customer with audited identity and i
   });
   assert.equal(audit?.actorId, 'finance');
   assert.equal(audit?.action, 'accurate.customer.requested');
-  const mapping = await request(`/accurate/imports/${batchId}/rows/${rowId}/mapping`, 'finance', 'PUT', {
+  const mapping = await request(`/accurate/imports/${batchId}/rows/${rowId}/mapping`, 'finance', 'POST', {
     version: 1,
     kind: 'customer',
     masterId: customer.id,
@@ -505,7 +505,7 @@ test('finance can prepare, create and map a customer with audited identity and i
   assert.equal(row?.candidate.accurateSelection?.customer?.code, plan.customerNo);
   assert.equal((await request('/settings', 'finance')).status, 403);
   assert.equal(
-    (await request('/accurate/destinations/customer-branch', 'finance', 'PUT', {
+    (await request('/accurate/destinations/customer-branch', 'finance', 'POST', {
       targetBranchId: '300',
     })).status,
     403,

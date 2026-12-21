@@ -6,7 +6,7 @@ import { companyScopeQuery } from '../validations/companies.validation.js';
 
 export const settingsRouter = Router();
 settingsRouter.get('/', validate({ query: companyScopeQuery }), settings.list);
-settingsRouter.patch(
+settingsRouter.post(
   '/:provider',
   validate({ params: providerParamsSchema, body: connectionSchema, query: companyScopeQuery }),
   settings.configure,
