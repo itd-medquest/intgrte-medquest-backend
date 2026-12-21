@@ -234,7 +234,7 @@ before(async () => {
   base = `http://127.0.0.1:${address.port}`;
   for (const id of ['admin', ...roles, 'outsider']) await login(id);
   for (const id of ['admin', ...roles])
-    await ok(await request('/profile', id, 'PATCH', { employeeCode: id, expectedVersion: 0 }));
+    await ok(await request('/profile', id, 'POST', { employeeCode: id, expectedVersion: 0 }));
   for (const role of roles) {
     const menus =
       role === 'requester'
@@ -245,7 +245,7 @@ before(async () => {
             ? ['pvApprovals', 'pvPayments']
             : ['pvApprovals'];
     await ok(
-      await request(`/payment-vouchers/assignments/${role}`, 'admin', 'PUT', {
+      await request(`/payment-vouchers/assignments/${role}`, 'admin', 'POST', {
         version: 0,
         menus,
         scopes: [{ companyId: 'pt-a', department: 'Operasional', roles: [role] }],
@@ -307,7 +307,7 @@ test('empty operational state, real identity, per-PT access and Super Admin assi
   assert.equal((await request('/payment-vouchers/assignments/requester', 'requester')).status, 403);
   assert.equal(
     (
-      await request('/payment-vouchers/assignments/requester', 'admin', 'PUT', {
+      await request('/payment-vouchers/assignments/requester', 'admin', 'POST', {
         version: 0,
         menus: [],
         scopes: [],
@@ -410,12 +410,12 @@ test('actual PIC approvals are sequential; return goes to requester, invalidates
     },
   };
   await ok(
-    await request(alerts + '/push', 'director', 'PUT', {
+    await request(alerts + '/push', 'director', 'POST', {
       subscription: { ...subscription, endpoint: 'https://localhost/test' },
     }),
     400,
   );
-  await ok(await request(alerts + '/push', 'director', 'PUT', { subscription }));
+  await ok(await request(alerts + '/push', 'director', 'POST', { subscription }));
   await ok(await decide(created.id, 'head'));
   assert.equal(await hasTask('head'), false);
   assert.equal(await hasTask('director'), true);
@@ -430,13 +430,13 @@ test('actual PIC approvals are sequential; return goes to requester, invalidates
   await Promise.all([dispatch(), dispatch()]);
   await dispatch();
   assert.deepEqual(messages, [JSON.stringify({ count: 1 })]);
-  await ok(await request(alerts + '/push', 'director', 'DELETE'));
+  await ok(await request(alerts + '/push/delete', 'director', 'POST'));
   await ok(await decide(created.id, 'director'));
   await ok(
     await request(
       '/payment-vouchers/vouchers/' + created.id + '/approval-title',
       'checker',
-      'PATCH',
+      'POST',
       {
         commandId: randomUUID(),
         version: doc.version,
@@ -456,7 +456,7 @@ test('actual PIC approvals are sequential; return goes to requester, invalidates
     false,
   );
   await ok(
-    await request(`/payment-vouchers/vouchers/${created.id}`, 'requester', 'PATCH', {
+    await request(`/payment-vouchers/vouchers/${created.id}`, 'requester', 'POST', {
       ...created.input,
       commandId: randomUUID(),
       expectedVersion: 1,
@@ -659,7 +659,7 @@ test('single-PT PV List, parallel approvals, return/revision, optional proof and
       (row) => row.action === 'payment-voucher.payment.complete',
     ),
   );
-  assert.equal((await request('/users/checker', 'admin', 'DELETE')).status, 409);
+  assert.equal((await request('/users/checker/delete', 'admin', 'POST')).status, 409);
 });
 
 test('one actual Super Admin can complete unconfigured roles without impersonation, including Services-first list approval and no proof', async () => {
@@ -751,7 +751,7 @@ test('requesters can save and revise optional account/bookkeeping fields without
     accounts: [{ ...finance.accounts[0], account: 'Beban perlengkapan' }],
   };
   await ok(
-    await request(`/payment-vouchers/vouchers/${created.id}`, 'requester', 'PATCH', {
+    await request(`/payment-vouchers/vouchers/${created.id}`, 'requester', 'POST', {
       ...created.input,
       commandId: randomUUID(),
       expectedVersion: 1,
@@ -810,7 +810,7 @@ test('free PV rows persist independently of invoice sources; totals are computed
     ],
   };
   await ok(
-    await request(`/payment-vouchers/vouchers/${created.id}`, 'requester', 'PATCH', {
+    await request(`/payment-vouchers/vouchers/${created.id}`, 'requester', 'POST', {
       ...created.input,
       commandId: randomUUID(),
       expectedVersion: 1,
@@ -825,7 +825,7 @@ test('free PV rows persist independently of invoice sources; totals are computed
   assert.deepEqual(saved.invoices?.[0].items, items);
   assert.match(saved.history.at(-1)!.note!, /total invoice sumber 1000000/);
   await ok(
-    await request(`/payment-vouchers/vouchers/${created.id}`, 'requester', 'PATCH', {
+    await request(`/payment-vouchers/vouchers/${created.id}`, 'requester', 'POST', {
       ...created.input,
       commandId: randomUUID(),
       expectedVersion: 2,
@@ -853,7 +853,7 @@ test('free PV rows persist independently of invoice sources; totals are computed
       ),
     /total/,
   );
-  const invalid = await request(`/payment-vouchers/vouchers/${created.id}`, 'requester', 'PATCH', {
+  const invalid = await request(`/payment-vouchers/vouchers/${created.id}`, 'requester', 'POST', {
     ...created.input,
     commandId: randomUUID(),
     expectedVersion: 3,
@@ -873,7 +873,7 @@ test('self profile normalizes employee codes, rejects identity changes, and prev
   assert.equal(initial.employeeCode, null);
   assert.equal(
     (
-      await request('/profile', 'outsider', 'PATCH', {
+      await request('/profile', 'outsider', 'POST', {
         expectedVersion: 0,
         name: 'Other person',
         employeeCode: 'RA',
@@ -883,7 +883,7 @@ test('self profile normalizes employee codes, rejects identity changes, and prev
   );
   assert.equal(
     (
-      await request('/profile', 'outsider', 'PATCH', {
+      await request('/profile', 'outsider', 'POST', {
         expectedVersion: 0,
         userId: 'admin',
         employeeCode: 'RA',
@@ -892,7 +892,7 @@ test('self profile normalizes employee codes, rejects identity changes, and prev
     400,
   );
   const saved = await ok(
-    await request('/profile', 'outsider', 'PATCH', {
+    await request('/profile', 'outsider', 'POST', {
       expectedVersion: 0,
       employeeCode: '  rap-01  ',
     }),
@@ -900,19 +900,19 @@ test('self profile normalizes employee codes, rejects identity changes, and prev
   assert.equal(saved.employeeCode, 'RAP-01');
   assert.equal((await ok(await request('/me', 'outsider'))).employeeCode, 'RAP-01');
   assert.equal(
-    (await request('/profile', 'outsider', 'PATCH', { expectedVersion: 0, employeeCode: 'OLD' }))
+    (await request('/profile', 'outsider', 'POST', { expectedVersion: 0, employeeCode: 'OLD' }))
       .status,
     409,
   );
   const concurrent = await Promise.all(
     ['TWO', 'THREE'].map((employeeCode) =>
-      request('/profile', 'outsider', 'PATCH', { expectedVersion: 1, employeeCode }),
+      request('/profile', 'outsider', 'POST', { expectedVersion: 1, employeeCode }),
     ),
   );
   assert.deepEqual(concurrent.map((response) => response.status).sort(), [200, 409]);
   assert.equal((await ok(await request('/profile', 'admin'))).employeeCode, 'ADMIN');
   assert.equal(
-    (await request('/profile', 'outsider', 'PATCH', { expectedVersion: 2, employeeCode: '' }))
+    (await request('/profile', 'outsider', 'POST', { expectedVersion: 2, employeeCode: '' }))
       .status,
     400,
   );
@@ -922,7 +922,7 @@ test('profile photo accepts real raster bytes, stores a bounded normalized image
   const before = await ok(await request('/profile', 'services'));
   assert.equal(
     (
-      await request('/profile', 'services', 'PATCH', {
+      await request('/profile', 'services', 'POST', {
         expectedVersion: 0,
         image: 'https://example.com/image.jpg',
       })
@@ -931,7 +931,7 @@ test('profile photo accepts real raster bytes, stores a bounded normalized image
   );
   assert.equal(
     (
-      await request('/profile', 'services', 'PATCH', {
+      await request('/profile', 'services', 'POST', {
         expectedVersion: 0,
         image: 'data:image/png;base64,ZmFrZQ==',
       })
@@ -941,7 +941,7 @@ test('profile photo accepts real raster bytes, stores a bounded normalized image
   const canvas = createCanvas(3, 2);
   const data = await canvas.encode('png');
   const result = await ok(
-    await request('/profile', 'services', 'PATCH', {
+    await request('/profile', 'services', 'POST', {
       expectedVersion: before.version,
       image: `data:image/png;base64,${data.toString('base64')}`,
     }),
@@ -953,7 +953,7 @@ test('profile photo accepts real raster bytes, stores a bounded normalized image
   assert.equal(image.height, 256);
   assert.equal((await ok(await request('/me', 'services'))).image, result.image);
   const removed = await ok(
-    await request('/profile', 'services', 'PATCH', {
+    await request('/profile', 'services', 'POST', {
       expectedVersion: result.version,
       image: null,
     }),
@@ -970,7 +970,7 @@ test('saved PV records employee identity/date; profile changes do not rewrite ol
   assert.ok(Number.isFinite(Date.parse(saved.endOfData!.at)));
   const profile = await ok(await request('/profile', 'requester'));
   await ok(
-    await request('/profile', 'requester', 'PATCH', {
+    await request('/profile', 'requester', 'POST', {
       expectedVersion: profile.version,
       employeeCode: ' new-code ',
     }),
@@ -985,7 +985,7 @@ test('saved PV records employee identity/date; profile changes do not rewrite ol
     saved.endOfData,
   );
   await ok(
-    await request(`/payment-vouchers/vouchers/${created.id}`, 'requester', 'PATCH', {
+    await request(`/payment-vouchers/vouchers/${created.id}`, 'requester', 'POST', {
       ...created.input,
       commandId: randomUUID(),
       expectedVersion: 1,
@@ -997,7 +997,7 @@ test('saved PV records employee identity/date; profile changes do not rewrite ol
   assert.deepEqual(revised.invoices, saved.invoices);
   const profiles = await import('../src/repositories/user-profiles.repository.js');
   await profiles.save({ userId: 'requester', employeeCode: null, version: 3 }, db);
-  const blocked = await request(`/payment-vouchers/vouchers/${created.id}`, 'requester', 'PATCH', {
+  const blocked = await request(`/payment-vouchers/vouchers/${created.id}`, 'requester', 'POST', {
     ...created.input,
     commandId: randomUUID(),
     expectedVersion: 2,
@@ -1021,7 +1021,7 @@ test('public proof is anonymous, rejects unknown/wrong-context links and preserv
   const token = approval.verificationUrl!.split('/').pop()!;
   const profile = await ok(await request('/profile', 'requester'));
   await ok(
-    await request('/profile', 'requester', 'PATCH', {
+    await request('/profile', 'requester', 'POST', {
       expectedVersion: profile.version,
       employeeCode: 'CHANGED',
     }),
@@ -1056,7 +1056,7 @@ test('missing signer employee code blocks approval without changing the document
     before,
   );
   await ok(
-    await request('/profile', 'checker', 'PATCH', {
+    await request('/profile', 'checker', 'POST', {
       expectedVersion: previous.version + 1,
       employeeCode: 'FIN-01',
     }),
@@ -1086,7 +1086,7 @@ test('assignment updates hand pending work to the new PIC without changing signe
       { companyId: 'pt-b', department: 'Semua departemen', roles: ['checker', 'finance'] },
     ],
   };
-  await ok(await request('/payment-vouchers/assignments/finance', 'admin', 'PUT', settings));
+  await ok(await request('/payment-vouchers/assignments/finance', 'admin', 'POST', settings));
   const visible = (await snapshot('finance')).vouchers.find((item) => item.id === created.id)!;
   assert.ok(visible);
   assert.equal(visible.approvals.find((step) => step.role === 'checker')?.personId, 'finance');
@@ -1130,7 +1130,7 @@ test('assignment updates hand pending work to the new PIC without changing signe
   );
   assert.equal(oldPIC.status, 422);
   await ok(
-    await request('/payment-vouchers/assignments/finance', 'admin', 'PUT', {
+    await request('/payment-vouchers/assignments/finance', 'admin', 'POST', {
       ...settings,
       version: settings.version + 1,
     }),
@@ -1154,7 +1154,7 @@ test('assignment updates hand pending work to the new PIC without changing signe
   const signedChecker = approved.approvals.find((step) => step.role === 'checker')!;
   const latest = await ok(await request('/payment-vouchers/assignments/finance', 'admin'));
   await ok(
-    await request('/payment-vouchers/assignments/finance', 'admin', 'PUT', {
+    await request('/payment-vouchers/assignments/finance', 'admin', 'POST', {
       version: latest.assignment.version,
       menus: ['pvLists', 'pvApprovals'],
       scopes: latest.assignment.scopes.map(
@@ -1165,7 +1165,7 @@ test('assignment updates hand pending work to the new PIC without changing signe
   );
   const checker = await ok(await request('/payment-vouchers/assignments/checker', 'admin'));
   await ok(
-    await request('/payment-vouchers/assignments/checker', 'admin', 'PUT', {
+    await request('/payment-vouchers/assignments/checker', 'admin', 'POST', {
       menus: checker.assignment.menus,
       version: checker.assignment.version,
       scopes: [
@@ -1195,7 +1195,7 @@ test('assignment updates hand pending work to the new PIC without changing signe
 test('multiple PICs share one pending stage; one concurrent approval wins and records the actual signer', async () => {
   const context = await ok(await request('/payment-vouchers/assignments/head', 'admin'));
   await ok(
-    await request('/payment-vouchers/assignments/head', 'admin', 'PUT', {
+    await request('/payment-vouchers/assignments/head', 'admin', 'POST', {
       version: context.assignment.version,
       menus: ['pvApprovals'],
       scopes: [
@@ -1295,14 +1295,14 @@ test('incomplete drafts skip business completeness and profile requirements but 
     sourceKind: 'manual',
   };
   await ok(
-    await request('/payment-vouchers/vouchers/' + created.id, 'requester', 'PATCH', {
+    await request('/payment-vouchers/vouchers/' + created.id, 'requester', 'POST', {
       ...input,
       commandId: randomUUID(),
       expectedVersion: 1,
       invoices: [line],
     }),
   );
-  const blocked = await request('/payment-vouchers/vouchers/' + created.id, 'requester', 'PATCH', {
+  const blocked = await request('/payment-vouchers/vouchers/' + created.id, 'requester', 'POST', {
     ...input,
     commandId: randomUUID(),
     expectedVersion: 2,
@@ -1311,7 +1311,7 @@ test('incomplete drafts skip business completeness and profile requirements but 
   });
   assert.equal(blocked.status, 400);
   const otherSource = await upload('admin', 'pt-b', 'INV-DRAFT-FOREIGN');
-  const foreign = await request('/payment-vouchers/vouchers/' + created.id, 'requester', 'PATCH', {
+  const foreign = await request('/payment-vouchers/vouchers/' + created.id, 'requester', 'POST', {
     ...input,
     commandId: randomUUID(),
     expectedVersion: 2,
@@ -1335,10 +1335,10 @@ test('multiple OCR bank options persist and submission requires one complete rec
     invoices: created.input.invoices.map((line) => ({ ...line, paymentAccounts })),
     paidTo: { name: 'PT VENDOR TEST', bank: '', accountNumber: '' },
   };
-  await ok(await request('/payment-vouchers/vouchers/' + created.id, 'admin', 'PATCH', input));
+  await ok(await request('/payment-vouchers/vouchers/' + created.id, 'admin', 'POST', input));
   const draft = (await snapshot()).vouchers.find((item) => item.id === created.id)!;
   assert.deepEqual(draft.invoices![0].paymentAccounts, paymentAccounts);
-  const blocked = await request('/payment-vouchers/vouchers/' + created.id, 'admin', 'PATCH', {
+  const blocked = await request('/payment-vouchers/vouchers/' + created.id, 'admin', 'POST', {
     ...input,
     commandId: randomUUID(),
     expectedVersion: 2,
@@ -1347,7 +1347,7 @@ test('multiple OCR bank options persist and submission requires one complete rec
   assert.equal(blocked.status, 422);
   assert.match((await blocked.json()).error, /rekening/);
   await ok(
-    await request('/payment-vouchers/vouchers/' + created.id, 'admin', 'PATCH', {
+    await request('/payment-vouchers/vouchers/' + created.id, 'admin', 'POST', {
       ...input,
       commandId: randomUUID(),
       expectedVersion: 2,
@@ -1364,7 +1364,7 @@ test('PV List accepts multiple PICs per role and still requires both Director an
   for (const actor of ['checker', 'head']) {
     const context = await ok(await request('/payment-vouchers/assignments/' + actor, 'admin'));
     await ok(
-      await request('/payment-vouchers/assignments/' + actor, 'admin', 'PUT', {
+      await request('/payment-vouchers/assignments/' + actor, 'admin', 'POST', {
         version: context.assignment.version,
         menus: ['pvApprovals'],
         scopes: [
@@ -1435,7 +1435,7 @@ test('Legacy checked-first PV titles are editable only by the active requester o
   for (const role of ['head', 'checker']) {
     const context = await ok(await request('/payment-vouchers/assignments/' + role, 'admin'));
     await ok(
-      await request('/payment-vouchers/assignments/' + role, 'admin', 'PUT', {
+      await request('/payment-vouchers/assignments/' + role, 'admin', 'POST', {
         version: context.assignment.version,
         menus: ['pvApprovals'],
         scopes: [
@@ -1455,18 +1455,18 @@ test('Legacy checked-first PV titles are editable only by the active requester o
   });
   const path = '/payment-vouchers/vouchers/' + created.id + '/approval-title';
   const read = async () => (await snapshot()).vouchers.find((item) => item.id === created.id)!;
-  await ok(await request(path, 'head', 'PATCH', input('head', 'Not the active editor')), 403);
+  await ok(await request(path, 'head', 'POST', input('head', 'Not the active editor')), 403);
   for (const [role, title] of [
     ['requester', 'Administration Staff'],
     ['head', 'Operations Manager'],
     ['services', 'Finance Lead'],
     ['director', 'Managing Director'],
   ])
-    await ok(await request(path, 'admin', 'PATCH', input(role, title)));
+    await ok(await request(path, 'admin', 'POST', input(role, title)));
   const draft = await read();
   assert.equal(draft.approvalJobTitles?.head, 'Operations Manager');
   await ok(
-    await request('/payment-vouchers/vouchers/' + created.id, 'admin', 'PATCH', {
+    await request('/payment-vouchers/vouchers/' + created.id, 'admin', 'POST', {
       ...created.input,
       commandId: randomUUID(),
       submit: true,
@@ -1497,19 +1497,19 @@ test('Legacy checked-first PV titles are editable only by the active requester o
     await request(
       path,
       'admin',
-      'PATCH',
+      'POST',
       input('requester', 'Creator is no longer the active editor'),
     ),
     403,
   );
-  await ok(await request(path, 'head', 'PATCH', input('head', 'Future approver')), 403);
-  await ok(await request(path, 'checker', 'PATCH', input('head', '')), 400);
-  await ok(await request(path, 'checker', 'PATCH', input('head', 'x'.repeat(81))), 400);
-  await ok(await request(path, 'checker', 'PATCH', input('head', 'Stale', 99)), 409);
+  await ok(await request(path, 'head', 'POST', input('head', 'Future approver')), 403);
+  await ok(await request(path, 'checker', 'POST', input('head', '')), 400);
+  await ok(await request(path, 'checker', 'POST', input('head', 'x'.repeat(81))), 400);
+  await ok(await request(path, 'checker', 'POST', input('head', 'Stale', 99)), 409);
   const update = input('head', 'General Manager - Operations');
-  await ok(await request(path, 'checker', 'PATCH', update));
-  await ok(await request(path, 'checker', 'PATCH', update));
-  await ok(await request(path, 'checker', 'PATCH', input('requester', 'Administration Officer')));
+  await ok(await request(path, 'checker', 'POST', update));
+  await ok(await request(path, 'checker', 'POST', update));
+  await ok(await request(path, 'checker', 'POST', input('requester', 'Administration Officer')));
   const checked = await read();
   assert.equal(checked.approvalJobTitles?.head, 'General Manager - Operations');
   assert.equal(
@@ -1537,7 +1537,7 @@ test('Legacy checked-first PV titles are editable only by the active requester o
     signature: { method: 'qr' },
   });
   for (const actor of ['admin', 'head', 'checker'])
-    await ok(await request(path, actor, 'PATCH', input('head', 'Locked')), 409);
+    await ok(await request(path, actor, 'POST', input('head', 'Locked')), 409);
   await ok(
     await request(
       '/payment-vouchers/vouchers/' + created.id + '/decision',
@@ -1548,7 +1548,7 @@ test('Legacy checked-first PV titles are editable only by the active requester o
     409,
   );
   await ok(await decide(created.id, 'head'));
-  await ok(await request(path, 'head', 'PATCH', input('head', 'After signing')), 409);
+  await ok(await request(path, 'head', 'POST', input('head', 'After signing')), 409);
   await ok(
     await request(
       '/payment-vouchers/vouchers/' + created.id + '/decision',
@@ -1577,7 +1577,7 @@ test('Legacy checked-first PV titles are editable only by the active requester o
   );
   assert.deepEqual(approved.approvalJobTitles, locked.approvalJobTitles);
   await ok(
-    await request('/payment-vouchers/vouchers/' + created.id, 'admin', 'PATCH', {
+    await request('/payment-vouchers/vouchers/' + created.id, 'admin', 'POST', {
       ...created.input,
       commandId: randomUUID(),
       expectedVersion: version,
@@ -1601,7 +1601,7 @@ test('Legacy checked-first PV titles are editable only by the active requester o
     await request(
       '/payment-vouchers/lists/' + list.id + '/approval-title',
       'admin',
-      'PATCH',
+      'POST',
       input('services', 'Too late', 1),
     ),
     409,

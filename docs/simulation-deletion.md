@@ -12,7 +12,7 @@ Finance dan Super Admin dapat memakai ikon hapus pada baris faktur di detail bat
 
 Endpoint:
 
-- `DELETE /api/imports/:id/rows/:rowId/simulation` dengan `{ version, token }`.
-- `DELETE /api/receipts/simulations/:invoiceId` dengan `{ token }`. ID seed lama seperti `invoice-1` didukung.
+- `POST /api/imports/:id/rows/:rowId/simulation/delete` dengan `{ version, token }`.
+- `POST /api/receipts/simulations/:invoiceId/delete` dengan `{ token }`. ID seed lama seperti `invoice-1` didukung.
 
 Field respons tambahan `simulationDeletion: { allowed, token } | null` mengatur ketersediaan ikon. Audit memakai `invoice.simulation.delete` dan `receipt.simulation.delete`. Tidak membutuhkan migrasi database.

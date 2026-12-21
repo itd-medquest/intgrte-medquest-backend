@@ -67,7 +67,7 @@ async function change(
   access: WorkspaceGrant[],
 ) {
   const current = await accessSnapshot(actor, role);
-  const response = await request(`/users/${actor}`, 'admin', 'PATCH', {
+  const response = await request(`/users/${actor}`, 'admin', 'POST', {
     role,
     active: true,
     access,
@@ -159,7 +159,7 @@ test('workspace and menu grants authorize every menu action independently of old
     (await request('/accurate/imports/batch/rows/row/customer', 'custom', 'POST', {})).status,
     403,
   );
-  assert.equal((await request('/receipts/mappings', 'custom', 'PUT', {})).status, 403);
+  assert.equal((await request('/receipts/mappings', 'custom', 'POST', {})).status, 403);
 });
 test('Settings can be delegated, but user-management authority remains Super Admin only', async () => {
   await change('custom', 'viewer', [{ workspace: 'recap', menus: ['settings'] }]);
@@ -180,7 +180,7 @@ test('Settings can be delegated, but user-management authority remains Super Adm
       ).status,
       403,
     );
-  const invalid = await request('/users/custom', 'admin', 'PATCH', {
+  const invalid = await request('/users/custom', 'admin', 'POST', {
     role: 'viewer',
     active: true,
     access: [{ workspace: 'recap', menus: ['users'] }],
@@ -204,7 +204,7 @@ test('invalid grants, stale updates and self changes cannot overwrite current pe
   ]) {
     assert.equal(
       (
-        await request('/users/custom', 'admin', 'PATCH', {
+        await request('/users/custom', 'admin', 'POST', {
           role: 'viewer',
           active: true,
           access,
@@ -216,7 +216,7 @@ test('invalid grants, stale updates and self changes cannot overwrite current pe
   }
   assert.equal(
     (
-      await request('/users/custom', 'admin', 'PATCH', {
+      await request('/users/custom', 'admin', 'POST', {
         role: 'viewer',
         active: true,
         access: [],
@@ -226,10 +226,10 @@ test('invalid grants, stale updates and self changes cannot overwrite current pe
     409,
   );
   assert.equal(
-    (await request('/users/admin', 'admin', 'PATCH', { role: 'viewer', active: true })).status,
+    (await request('/users/admin', 'admin', 'POST', { role: 'viewer', active: true })).status,
     409,
   );
-  assert.equal((await request('/users/admin', 'admin', 'DELETE')).status, 409);
+  assert.equal((await request('/users/admin/delete', 'admin', 'POST')).status, 409);
   assert.equal((await request('/users')).status, 401);
   assert.equal((await request('/users', 'finance')).status, 403);
 });
@@ -256,7 +256,7 @@ test('creating and promoting users stores grants; SA remains full access and cha
   assert.equal(response.status, 201);
   const { id } = await response.json();
   assert.deepEqual((await accessSnapshot(id, 'finance')).access, []);
-  const promoted = await request(`/users/${id}`, 'admin', 'PATCH', {
+  const promoted = await request(`/users/${id}`, 'admin', 'POST', {
     role: 'super_admin',
     active: true,
     access: [],
@@ -267,7 +267,7 @@ test('creating and promoting users stores grants; SA remains full access and cha
   const rows = await db.select().from(auditLogs).where(eq(auditLogs.entityId, id));
   assert.equal(rows.length, 2);
   assert.ok(rows.every((row) => !JSON.stringify(row.details).includes(password)));
-  const restored = await request(`/users/${id}`, 'admin', 'PATCH', {
+  const restored = await request(`/users/${id}`, 'admin', 'POST', {
     role: 'finance',
     active: true,
   });
@@ -326,13 +326,13 @@ test('transaction authorization reads a current policy even after a prior snapsh
 test('concurrent edits with the same access version retain only one accepted policy', async () => {
   const { accessVersion } = await accessSnapshot('custom', 'viewer');
   const responses = await Promise.all([
-    request('/users/custom', 'admin', 'PATCH', {
+    request('/users/custom', 'admin', 'POST', {
       role: 'viewer',
       active: true,
       access: [],
       accessVersion,
     }),
-    request('/users/custom', 'admin', 'PATCH', {
+    request('/users/custom', 'admin', 'POST', {
       role: 'viewer',
       active: true,
       access: [{ workspace: 'recap', menus: ['dashboard'] }],

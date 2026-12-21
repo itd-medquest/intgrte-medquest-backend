@@ -44,13 +44,13 @@ accurateRouter.post(
   validate({ params: mappingParams, body: customerCreateInput }),
   controller.createCustomer,
 );
-accurateRouter.put(
+accurateRouter.post(
   '/destinations/:branchId',
   requireMenu('recap.settings', 'command.settings'),
   validate({ params: destinationParams, body: destinationInput }),
   controller.destination,
 );
-accurateRouter.put(
+accurateRouter.post(
   '/imports/:batchId/rows/:rowId/mapping',
   requireMenu('recap.imports'),
   validate({ params: mappingParams, body: mappingInput }),

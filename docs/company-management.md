@@ -33,7 +33,7 @@ Koneksi serta mapping lokal perusahaan yang belum digunakan ikut dibersihkan. Ri
 
 Pilih **Edit nama** pada perusahaan yang ingin diperbarui, lalu simpan nama barunya. Perusahaan yang sudah memiliki transaksi juga dapat diubah namanya. Perubahan hanya berlaku pada nama perusahaan di intgrte; ID perusahaan, koneksi, tujuan Accurate, mapping, dan transaksi tetap sama. Nama perusahaan pada Accurate tidak diubah.
 
-Endpoint `PATCH /companies/:id` menerima `name` dan `expectedName`, hanya untuk Super Admin. Server menormalkan spasi, membatasi nama hingga 100 karakter, menolak nama duplikat tanpa membedakan huruf besar/kecil, dan menolak perubahan bila nama lama sudah berubah sejak modal dibuka. Pengecekan nama memakai lock yang sama dengan pendaftaran perusahaan. Audit `company.rename` menyimpan nama lama dan baru.
+Endpoint `POST /companies/:id` menerima `name` dan `expectedName`, hanya untuk Super Admin. Server menormalkan spasi, membatasi nama hingga 100 karakter, menolak nama duplikat tanpa membedakan huruf besar/kecil, dan menolak perubahan bila nama lama sudah berubah sejak modal dibuka. Pengecekan nama memakai lock yang sama dengan pendaftaran perusahaan. Audit `company.rename` menyimpan nama lama dan baru.
 
 ## Deployment
 

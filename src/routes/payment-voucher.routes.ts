@@ -23,14 +23,14 @@ import * as alerts from '../controllers/approval-notifications.controller.js';
 import { pushInput } from '../validations/approval-notifications.validation.js';
 export const paymentVoucherRouter = Router();
 paymentVoucherRouter.get('/notifications', requireMenu('recap.pvApprovals'), alerts.pending);
-paymentVoucherRouter.put(
+paymentVoucherRouter.post(
   '/notifications/push',
   requireMenu('recap.pvApprovals'),
   validate({ body: pushInput }),
   alerts.subscribe,
 );
-paymentVoucherRouter.delete(
-  '/notifications/push',
+paymentVoucherRouter.post(
+  '/notifications/push/delete',
   requireMenu('recap.pvApprovals'),
   alerts.unsubscribe,
 );
@@ -40,7 +40,7 @@ paymentVoucherRouter.get(
   validate({ query: purchaseMasterQuery }),
   pv.purchaseMasters,
 );
-paymentVoucherRouter.patch(
+paymentVoucherRouter.post(
   '/vouchers/:id/purchase',
   requireMenu('recap.pvApprovals'),
   validate({ params: pvParams, body: purchaseSaveInput }),
@@ -58,7 +58,7 @@ paymentVoucherRouter.get(
   pv.snapshot,
 );
 paymentVoucherRouter.get('/assignments/:id', admin, validate({ params: pvParams }), pv.assignments);
-paymentVoucherRouter.put(
+paymentVoucherRouter.post(
   '/assignments/:id',
   admin,
   validate({ params: pvParams, body: pvAssignmentInput }),
@@ -97,7 +97,7 @@ paymentVoucherRouter.post(
   validate({ body: savePVInput }),
   pv.create,
 );
-paymentVoucherRouter.patch(
+paymentVoucherRouter.post(
   '/vouchers/:id',
   requireMenu('recap.pvRequests'),
   validate({ params: pvParams, body: savePVInput }),
@@ -128,13 +128,13 @@ paymentVoucherRouter.post(
   pv.complete,
 );
 
-paymentVoucherRouter.patch(
+paymentVoucherRouter.post(
   '/vouchers/:id/approval-title',
   requireMenu('recap.pvRequests', 'recap.pvApprovals'),
   validate({ params: pvParams, body: approvalTitleInput }),
   pv.updateVoucherTitle,
 );
-paymentVoucherRouter.patch(
+paymentVoucherRouter.post(
   '/lists/:id/approval-title',
   requireMenu('recap.pvApprovals'),
   validate({ params: pvParams, body: approvalTitleInput }),

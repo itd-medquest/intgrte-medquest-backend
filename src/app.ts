@@ -18,7 +18,7 @@ import { proofParams, proofQuery } from './validations/pv-workflow.validation.js
 export const app = express();
 app.disable('x-powered-by');
 app.use(helmet());
-app.use(cors({ origin: config.FRONTEND_URL, credentials: true }));
+app.use(cors({ origin: config.FRONTEND_URL, credentials: true, methods: ['GET', 'POST'] }));
 app.use('/api', rateLimit({ windowMs: 60000, limit: 240 }));
 app.use(verifyOrigin);
 // Better Auth must receive the unparsed body.
