@@ -1,3 +1,5 @@
+import { removeFailedInvoices } from '../controllers/failed-deletion.controller.js';
+import { invoiceDeletion } from '../validations/failed-deletion.validation.js';
 import { Router } from 'express';
 import * as imports from '../controllers/imports.controller.js';
 import * as invoiceSync from '../controllers/invoice-reconciliation.controller.js';
@@ -36,6 +38,11 @@ import {
 } from '../validations/params.validation.js';
 
 export const importsRouter = Router();
+importsRouter.post(
+  '/failed/delete',
+  validate({ body: invoiceDeletion }),
+  removeFailedInvoices,
+);
 importsRouter.get('/template', validate({ query: templateQuerySchema }), imports.template);
 importsRouter.get('/overview', validate({ query: importOverviewQuerySchema }), overview);
 importsRouter.get('/', validate({ query: listQuerySchema }), imports.list);

@@ -44,7 +44,9 @@ export const pvFiles = mysqlTable('pv_files', {
     .references(() => branches.id),
   ownerId: varchar('owner_id', { length: 100 }).notNull(),
   documentId: varchar('document_id', { length: 100 }).references(() => pvDocuments.id),
-  purpose: varchar('purpose', { length: 12 }).$type<'invoice' | 'payment'>().notNull(),
+  purpose: varchar('purpose', { length: 12 })
+    .$type<'invoice' | 'attachment' | 'payment'>()
+    .notNull(),
   name: varchar('name', { length: 255 }).notNull(),
   mime: varchar('mime', { length: 100 }).notNull(),
   size: int('size').notNull(),

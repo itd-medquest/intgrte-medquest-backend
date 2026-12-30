@@ -71,6 +71,7 @@ async function ok(response: Response, status = 200) {
   return body;
 }
 async function snapshot(actor = 'admin'): Promise<{
+  nextReferences: Record<string, string | null>;
   vouchers: Voucher[];
   lists: PVList[];
   companies: { id: string }[];
@@ -130,6 +131,10 @@ function textPDF(number: string) {
 async function upload(actor: string, companyId: string, number: string, purpose = 'read-invoice') {
   const form = new FormData();
   form.append('companyId', companyId);
+  if (purpose === 'manual') {
+    form.append('manual', 'true');
+    purpose = 'read-invoice';
+  }
   form.append('file', new Blob([textPDF(number)]), `${number}.pdf`);
   const response = await sendWithinApiWindow(() =>
     fetch(`${base}/api/payment-vouchers/${purpose}`, {
@@ -293,6 +298,14 @@ test('uploads require real company scope and valid bytes; malformed requests rel
 
 test('empty operational state, real identity, per-PT access and Super Admin assignment authority', async () => {
   const initial = await snapshot();
+  assert.deepEqual(await ok(await request('/dashboard/payment-vouchers', 'admin')), {
+    requests: 0, lists: 0, payments: 0,
+    requestStatus: { draft: 0, waiting: 0, ready: 0, returned: 0 },
+    listStatus: { draft: 0, processing: 0, done: 0, returned: 0 },
+    paymentStatus: { done: 0 },
+  });
+  assert.equal((await request('/dashboard/payment-vouchers', 'requester')).status, 403);
+  assert.equal((await request('/dashboard/payment-vouchers', 'outsider')).status, 403);
   assert.equal(initial.vouchers.length, 0);
   assert.equal(initial.lists.length, 0);
   const own = await snapshot('requester');
@@ -419,8 +432,9 @@ test('actual PIC approvals are sequential; return goes to requester, invalidates
   await ok(await decide(created.id, 'head'));
   assert.equal(await hasTask('head'), false);
   assert.equal(await hasTask('director'), true);
-  const { dispatchApprovalPush } =
-    await import('../src/services/approval-notifications.service.js');
+  const { dispatchApprovalPush } = await import(
+    '../src/services/approval-notifications.service.js'
+  );
   const messages: unknown[] = [];
   const dispatch = () =>
     dispatchApprovalPush(async (_subscription, payload) => {
@@ -1621,4 +1635,168 @@ test('Legacy checked-first PV titles are editable only by the active requester o
   );
   assert.equal((await read()).approvalJobTitles?.services, 'Finance Lead');
   assert.equal((await ok(await request(proof))).valid, true);
+});
+
+test('Pengajuan PV shares submitted vouchers and source files only within assigned companies', async () => {
+  const companyId = 'pt-shared';
+  await db.insert(branches).values({
+    id: companyId,
+    name: 'PT Shared',
+    centerId: companyId,
+    accurateDatabaseId: 'unused',
+    accurateBranchId: companyId,
+  });
+  const shared = await create('INV-SHARED', companyId, 'admin');
+  const draft = await create('INV-PRIVATE', companyId, 'admin', undefined, false);
+  const file = (id: string) => request(`/payment-vouchers/files/${id}`, 'outsider');
+  const read = async () => (await snapshot('outsider')).vouchers;
+  const assign = async (roles: BusinessRole[], menus = ['pvRequests']) => {
+    const path = '/payment-vouchers/assignments/outsider';
+    const { assignment } = await ok(await request(path, 'admin'));
+    await ok(
+      await request(path, 'admin', 'POST', {
+        version: assignment.version,
+        menus,
+        scopes: roles.length ? [{ companyId, department: 'Marketing', roles }] : [],
+      }),
+    );
+  };
+  await assign([]);
+  assert.deepEqual(await read(), []);
+  assert.equal((await file(shared.source.sourceId)).status, 403);
+  await assign(['finance'], ['pvLists']);
+  assert.deepEqual(await read(), []);
+  assert.equal((await file(shared.source.sourceId)).status, 403);
+  await assign(['finance']);
+  assert.deepEqual(
+    (await read()).map((item) => item.id),
+    [shared.id],
+  );
+  assert.equal((await file(shared.source.sourceId)).status, 200);
+  assert.equal((await file(draft.source.sourceId)).status, 403);
+  await ok(await decide(shared.id, 'head', 'vouchers', true, 'admin'));
+  await assign(['requester']);
+  const visible = await read();
+  assert.deepEqual(
+    visible.map((item) => item.id),
+    [shared.id],
+  );
+  assert.equal(visible[0].status, 'returned');
+  assert.equal((await file(draft.source.sourceId)).status, 403);
+  const edit = await request(`/payment-vouchers/vouchers/${shared.id}`, 'outsider', 'POST', {
+    ...shared.input,
+    commandId: randomUUID(),
+    expectedVersion: visible[0].version,
+    submit: false,
+  });
+  assert.equal(edit.status, 422);
+  assert.equal((await read())[0].requesterId, 'admin');
+  await assign([]);
+  assert.deepEqual(await read(), []);
+  assert.equal((await file(shared.source.sourceId)).status, 403);
+});
+
+test('manual PV accepts zero OCR totals and keeps supporting files separate', async () => {
+  const draft = await create('MANUAL-PV', 'pt-a', 'admin', undefined, false);
+  const attachment = await upload('admin', 'pt-a', 'support', 'attachments');
+  assert.equal(attachment.invoices, undefined);
+  const manual = await upload('admin', 'pt-a', 'email-request', 'manual');
+  assert.equal(manual.invoices, undefined);
+  const body = {
+    ...draft.input,
+    expectedVersion: 1,
+    submit: true,
+    invoices: draft.input.invoices.map((line) => ({
+      ...line,
+      sourceId: manual.sourceId,
+      subtotal: 0,
+      description: '',
+    })),
+    descriptionRows: {
+      recorded: [{ id: 'manual', description: 'Kwitansi', amount: 120000 }],
+      paid: [],
+    },
+  };
+  const save = (sourceId: string) =>
+    request('/payment-vouchers/vouchers/' + draft.id, 'admin', 'POST', {
+      ...body,
+      commandId: randomUUID(),
+      attachmentIds: [sourceId],
+    });
+  assert.equal((await save(draft.source.sourceId)).status, 403);
+  await ok(await save(attachment.sourceId));
+  const doc = (await snapshot()).vouchers.find((item) => item.id === draft.id)!;
+  assert.equal(doc.total, 120000);
+  assert.equal(doc.invoices?.length, 1);
+  assert.deepEqual(doc.attachments, [
+    { sourceId: attachment.sourceId, name: 'support.pdf', size: textPDF('support').length },
+  ]);
+});
+
+test('manual PV can use the form number and Paid To without a due date', async () => {
+  const { id, input } = await create('MANUAL-FALLBACK', 'pt-a', 'admin', undefined, false);
+  const { sourceId, ...line } = input.invoices[0];
+  const save = (dueDate: string) =>
+    request('/payment-vouchers/vouchers/' + id, 'admin', 'POST', {
+      ...input,
+      commandId: randomUUID(),
+      expectedVersion: 1,
+      submit: true,
+      paidTo: { name: 'PT ABC', bank: '', accountNumber: '' },
+      purchaseHeader: {
+        formNumber: 'KW-001',
+        invoiceNumber: '',
+        date: line.date,
+        description: '',
+        paymentTerm: 'C.O.D',
+      },
+      invoices: [
+        { ...line, invoiceNumber: '', vendor: '', dueDate, manualEntry: true, fileName: '' },
+      ],
+    });
+  assert.equal((await save('2026-02-30')).status, 400);
+  await ok(await save(''));
+  const saved = (await snapshot()).vouchers.find((item) => item.id === id)!;
+  assert.equal(saved.vendor, 'PT ABC');
+  assert.equal(saved.invoiceNumber, 'KW-001');
+  assert.equal(saved.dueDate, '');
+  assert.equal(saved.purchaseHeader?.invoiceNumber, 'KW-001');
+});
+
+test('explicit manual entry can be submitted without a source file', async () => {
+  const { id, input } = await create('MANUAL-ONLY', 'pt-a', 'admin', undefined, false);
+  const { sourceId, ...line } = input.invoices[0];
+  const save = (manualEntry: boolean) =>
+    request('/payment-vouchers/vouchers/' + id, 'admin', 'POST', {
+      ...input,
+      commandId: randomUUID(),
+      expectedVersion: 1,
+      submit: true,
+      invoices: [{ ...line, manualEntry, fileName: '' }],
+    });
+  assert.equal((await save(false)).status, 400);
+  await ok(await save(true));
+  const saved = (await snapshot()).vouchers.find((item) => item.id === id)!;
+  assert.equal(saved.invoices?.[0].manualEntry, true);
+  assert.equal(saved.invoices?.[0].sourceId, undefined);
+});
+
+test('draft deletion is owner only, versioned, idempotent and never deletes submitted PV', async () => {
+  const draft = await create('DELETE-DRAFT', 'pt-a', 'requester', undefined, false);
+  const remove = (id: string, actor: string, version: number, commandId = randomUUID()) =>
+    request('/payment-vouchers/vouchers/' + id + '/delete', actor, 'POST', { commandId, version });
+  const ref = (await snapshot('requester')).nextReferences;
+  assert.equal((await remove(draft.id, 'admin', 1)).status, 403);
+  assert.equal((await remove(draft.id, 'requester', 2)).status, 409);
+  const cmd = randomUUID();
+  await ok(await remove(draft.id, 'requester', 1, cmd));
+  await ok(await remove(draft.id, 'requester', 1, cmd));
+  const after = await snapshot('requester');
+  assert.equal(
+    after.vouchers.some((v) => v.id === draft.id),
+    false,
+  );
+  assert.deepEqual(after.nextReferences, ref);
+  const submitted = await create('DELETE-SUBMITTED', 'pt-a', 'admin');
+  assert.equal((await remove(submitted.id, 'admin', 1)).status, 409);
 });

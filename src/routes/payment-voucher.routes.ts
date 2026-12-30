@@ -10,8 +10,9 @@ import * as pv from '../controllers/payment-voucher.controller.js';
 import { uploadVendorInvoice } from '../middlewares/payment-voucher-upload.js';
 import { admin, requireMenu } from '../middlewares/authorize.js';
 import { validate } from '../middlewares/validate.js';
-import { readVendorInvoiceBody } from '../validations/payment-voucher.validation.js';
+import { pvSourceBody, readVendorInvoiceBody } from '../validations/payment-voucher.validation.js';
 import {
+  deleteDraftInput,
   savePVInput,
   decisionPVInput,
   savePVListInput,
@@ -75,8 +76,16 @@ paymentVoucherRouter.post(
   requireMenu('recap.pvRequests'),
   readLimit,
   uploadVendorInvoice,
-  validate({ body: readVendorInvoiceBody }),
+  validate({ body: pvSourceBody }),
   pv.readInvoice,
+);
+paymentVoucherRouter.post(
+  '/attachments',
+  requireMenu('recap.pvRequests'),
+  readLimit,
+  uploadVendorInvoice,
+  validate({ body: readVendorInvoiceBody }),
+  pv.uploadAttachment,
 );
 paymentVoucherRouter.post(
   '/payment-proof',
@@ -102,6 +111,12 @@ paymentVoucherRouter.post(
   requireMenu('recap.pvRequests'),
   validate({ params: pvParams, body: savePVInput }),
   pv.update,
+);
+paymentVoucherRouter.post(
+  '/vouchers/:id/delete',
+  requireMenu('recap.pvRequests'),
+  validate({ params: pvParams, body: deleteDraftInput }),
+  pv.deleteDraft,
 );
 paymentVoucherRouter.post(
   '/vouchers/:id/decision',

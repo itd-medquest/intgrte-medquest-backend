@@ -163,15 +163,30 @@ export function canSeeList(env: PVEnvironment, actor: Actor, list: PVList) {
   );
 }
 export function canSeeVoucher(env: PVEnvironment, actor: Actor, voucher: Voucher, lists: PVList[]) {
+  if (actor.role === 'super_admin') return true;
+  const canReadRequests = hasPVMenu(actor, 'pvRequests');
+  if (voucher.status === 'draft')
+    return (
+      canReadRequests &&
+      voucher.requesterId === actor.id &&
+      assigned(env, actor, 'requester', voucher.companyId, voucher.department)
+    );
+
+  // Submitted requests are shared across roles within the user's active PT assignments.
   return (
-    actor.role === 'super_admin' ||
+    (canReadRequests &&
+      env.companies.some((company) => company.id === voucher.companyId) &&
+      env.assignments.some(
+        (assignment) =>
+          assignment.userId === actor.id &&
+          assignment.scopes.some(
+            (scope) => scope.companyId === voucher.companyId && scope.roles.length > 0,
+          ),
+      )) ||
     (hasPVMenu(actor, 'pvApprovals') &&
       voucher.status === 'ready' &&
       voucher.purchaseSync?.status !== 'synced' &&
       assigned(env, actor, 'checker', voucher.companyId, voucher.department)) ||
-    (hasPVMenu(actor, 'pvRequests') &&
-      voucher.requesterId === actor.id &&
-      assigned(env, actor, 'requester', voucher.companyId, voucher.department)) ||
     (hasPVMenu(actor, 'pvLists') &&
       voucher.status === 'ready' &&
       assigned(env, actor, 'finance', voucher.companyId)) ||

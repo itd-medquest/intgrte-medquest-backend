@@ -18,6 +18,7 @@ import {
   resolvedPurchaseLines,
   purchaseRows,
 } from '../utils/pv-purchase.js';
+import { invoiceTotals, voucherInvoices } from '../utils/pv-format.js';
 import { currencyOf, currencyPrefix } from '../utils/pv-currency.js';
 import type { Voucher } from '../types/pv-workflow.types.js';
 import type { PurchaseMaster, SavedPurchaseReview } from '../types/pv-purchase.types.js';
@@ -53,9 +54,27 @@ export async function searchPurchaseMasters(actorId: string, input: PurchaseMast
   requirePVMenu(actorFrom(env, actorId), 'pvApprovals');
   personFor(env, actorId, 'checker', input.companyId);
   const { client, profile } = await connectedAccurate(false, input.companyId);
+  if (
+    input.kind === 'payment-number' ||
+    input.kind === 'expense-number' ||
+    input.kind === 'purchase-number'
+  ) {
+    const target = await accurateRepo.destination(input.companyId);
+    if (!target || target.databaseId !== profile.id)
+      throw new HttpError(422, 'Periksa cabang Accurate.');
+    return client.previewPVNumber(
+      profile,
+      target.targetBranchId,
+      input.kind === 'payment-number'
+        ? 'payment'
+        : input.kind === 'expense-number'
+          ? 'expense'
+          : 'purchase',
+    );
+  }
   const items = input.masterId
     ? [await client.purchaseMasterDetail(profile, input.kind, input.masterId)]
-    : await client.purchaseMasters(profile, input.kind, input.search, input.page);
+    : await client.purchaseMasters(profile, input.kind, input.search, input.page, input.payable);
   return { items, databaseId: profile.id };
 }
 
@@ -80,7 +99,7 @@ export async function savePurchaseReview(actorId: string, id: string, input: Pur
   if (current.lists.some((list) => list.voucherIds.includes(id) && list.status !== 'returned'))
     throw new HttpError(
       409,
-      'PV sudah digunakan dalam PV List aktif. Data Faktur Pembelian terkunci.',
+      'PV sudah digunakan dalam PV List aktif. Data pencatatan Accurate terkunci.',
     );
   if (
     !(voucher.status === 'checker' && canApproveVoucher(voucher, person)) &&
@@ -88,7 +107,7 @@ export async function savePurchaseReview(actorId: string, id: string, input: Pur
   )
     throw new HttpError(
       409,
-      'Data Faktur Pembelian hanya dapat diperiksa saat Checked by atau sebelum sinkronisasi PV yang sudah disetujui.',
+      'Data pencatatan Accurate hanya dapat diperiksa saat Checked by atau sebelum sinkronisasi PV yang sudah disetujui.',
     );
   if (
     voucher.purchaseSync?.status === 'synced' ||
@@ -101,19 +120,47 @@ export async function savePurchaseReview(actorId: string, id: string, input: Pur
     );
   if (
     voucher.status === 'ready' &&
-    (input.review.date !== voucher.date || input.review.invoiceNumber !== voucher.invoiceNumber)
+    (input.review.date !== (voucher.purchaseReview?.date ?? voucher.date) ||
+      input.review.invoiceNumber !==
+        (voucher.purchaseReview?.invoiceNumber ?? voucher.invoiceNumber) ||
+      (input.review.destination ?? 'purchase') !==
+        (voucher.purchaseReview?.destination ?? 'purchase'))
   )
-    throw new HttpError(409, 'Tanggal dan No. Faktur hanya dapat dikoreksi pada tahap Checked by.');
+    throw new HttpError(
+      409,
+      'Tujuan, tanggal dan nomor faktur hanya dapat dikoreksi pada tahap Checked by.',
+    );
   const destination = await accurateRepo.destination(voucher.companyId);
   if (!destination)
     throw new HttpError(422, 'Atur tujuan cabang Accurate untuk PT ini di Settings.');
   const { client, profile } = await connectedAccurate(false, voucher.companyId);
   if (profile.id !== destination.databaseId)
     throw new HttpError(422, 'Database Accurate berbeda dari tujuan PT. Periksa Settings.');
-  const vendor = await client.purchaseMasterDetail(profile, 'vendor', input.review.vendorId);
-  const terms = await client.purchaseMasters(profile, 'payment-term', input.review.paymentTerm);
-  const term = terms.find((value) => value.name === input.review.paymentTerm);
-  if (!term) throw new HttpError(422, 'Pilih syarat pembayaran yang tersedia di Accurate.');
+  const expense = input.review.destination === 'expense';
+  const payment = input.review.destination === 'payment';
+  const bank = payment
+    ? await client.purchaseMasterDetail(profile, 'glaccount', input.review.bankId ?? '')
+    : undefined;
+  if (payment && bank?.accountType !== 'CASH_BANK')
+    throw new HttpError(422, 'Pilih akun kas/bank aktif dari Accurate.');
+  if (bank?.currencyCode && bank.currencyCode !== currencyOf(voucher))
+    throw new HttpError(422, 'Mata uang kas/bank harus sesuai dengan PV.');
+  const vendor =
+    expense || payment
+      ? undefined
+      : await client.purchaseMasterDetail(profile, 'vendor', input.review.vendorId);
+  const payable = expense
+    ? await client.purchaseMasterDetail(profile, 'glaccount', input.review.payableId ?? '')
+    : undefined;
+  if (payable?.accountType && payable.accountType !== 'OTHER_CURRENT_LIABILITY')
+    throw new HttpError(422, 'Pilih akun Hutang Beban bertipe liabilitas jangka pendek.');
+  if (payable?.currencyCode && payable.currencyCode !== currencyOf(voucher))
+    throw new HttpError(422, 'Mata uang akun Hutang Beban harus sesuai dengan mata uang PV.');
+  if (!payment && !expense) {
+    const terms = await client.purchaseMasters(profile, 'payment-term', input.review.paymentTerm);
+    if (!terms.some((term) => term.name === input.review.paymentTerm))
+      throw new HttpError(422, 'Pilih syarat pembayaran yang tersedia di Accurate.');
+  }
   const masters: Record<string, PurchaseMaster> = {};
   const cache = new Map<string, PurchaseMaster>();
   for (const line of input.review.lines) {
@@ -132,10 +179,13 @@ export async function savePurchaseReview(actorId: string, id: string, input: Pur
   }
   const review: SavedPurchaseReview = {
     ...input.review,
-    vendorNo: vendor.code,
-    vendorName: vendor.name,
+    formNumber: input.review.automatic ? '' : input.review.formNumber,
+    payable,
+    bank,
+    vendorNo: vendor?.code ?? '',
+    vendorName: vendor?.name ?? '',
     masters,
-    paymentTerm: term.name,
+
     databaseId: profile.id,
     branchId: destination.targetBranchId,
     reviewedBy: actorId,
@@ -183,16 +233,21 @@ export async function savePurchaseReview(actorId: string, id: string, input: Pur
       if (target?.databaseId !== review.databaseId || target.targetBranchId !== review.branchId)
         throw new HttpError(409, 'Tujuan Accurate berubah. Periksa kembali mapping.');
       if (
+        !review.automatic &&
         latest.vouchers.some(
           (other) =>
             other.id !== id &&
             other.purchaseReview?.databaseId === review.databaseId &&
+            (other.purchaseReview.destination ?? 'purchase') ===
+              (review.destination ?? 'purchase') &&
             other.purchaseReview.formNumber.toLocaleLowerCase('id-ID') ===
               review.formNumber.toLocaleLowerCase('id-ID'),
         )
       )
         throw new HttpError(409, 'No. Form sudah digunakan PV lain untuk database Accurate ini.');
       if (
+        !payment &&
+        !expense &&
         latest.vouchers.some(
           (other) =>
             other.id !== id &&
@@ -206,6 +261,38 @@ export async function savePurchaseReview(actorId: string, id: string, input: Pur
         throw new HttpError(409, 'Invoice pemasok ini sudah digunakan pada PV lain.');
       const updated = reviewedVoucher(fresh, review);
       purchasePayload(updated, review);
+      const source = invoiceTotals(voucherInvoices(fresh)).total;
+      review.approvedTotal = fresh.purchaseReview?.approvedTotal ?? fresh.total;
+      const money = (n: number) =>
+        `${currencyPrefix(currencyOf(fresh))} ${n.toLocaleString('id-ID', { maximumFractionDigits: 6 })}`;
+      review.findings = [];
+      for (const [label, value] of [
+        ['invoice sumber', source],
+        [
+          fresh.approvalFlow === 'checked-last'
+            ? 'PV yang disetujui Direktur'
+            : 'PV sebelum pemeriksaan',
+          review.approvedTotal,
+        ],
+      ] as const) {
+        if (value !== updated.total)
+          review.findings.push(
+            `Total ${label} ${money(value)}, pencatatan ${money(updated.total)} (selisih ${money(Math.abs(updated.total - value))}).`,
+          );
+      }
+      if (review.date !== fresh.date)
+        review.findings.push(`Tanggal sumber ${fresh.date}, transaksi ${review.date}.`);
+      if (!payment && !expense && review.invoiceNumber !== fresh.invoiceNumber)
+        review.findings.push(
+          `Nomor sumber ${fresh.invoiceNumber}, faktur ${review.invoiceNumber}.`,
+        );
+      if (expense && review.dueDate !== fresh.dueDate)
+        review.findings.push(`Jatuh tempo sumber ${fresh.dueDate}, beban ${review.dueDate}.`);
+      const title = payment
+        ? 'Kas & Bank - Pembayaran'
+        : expense
+          ? 'Pencatatan Beban'
+          : 'Faktur Pembelian';
       if (
         fresh.purchaseReview &&
         fresh.purchaseReview.databaseId === review.databaseId &&
@@ -226,24 +313,20 @@ export async function savePurchaseReview(actorId: string, id: string, input: Pur
             description: review.description,
           },
           purchaseRevision: (fresh.purchaseRevision ?? 0) + 1,
-          date: review.date,
-          invoiceNumber: review.invoiceNumber,
-          invoices: fresh.invoices?.map((line) => ({
-            ...line,
-            date: review.date,
-            invoiceNumber: review.invoiceNumber,
-          })),
           purchaseDelivery: undefined,
           purchaseSync: fresh.status === 'ready' ? { status: 'needs_review' } : undefined,
           history: [
             ...fresh.history,
             event(
               freshPerson,
-              'Data Faktur Pembelian Accurate diperiksa dan disimpan',
+              `Data ${title} Accurate diperiksa dan disimpan`,
               fresh.version,
-              fresh.total !== updated.total
-                ? `Rincian PV diperbarui. Total PV ${currencyPrefix(currencyOf(fresh))} ${fresh.total.toLocaleString('id-ID')} menjadi ${currencyPrefix(currencyOf(updated))} ${updated.total.toLocaleString('id-ID')}.`
-                : 'Rincian PV dan Faktur Pembelian telah disesuaikan.',
+              [
+                fresh.total !== updated.total
+                  ? `Rincian PV diperbarui. Total PV ${currencyPrefix(currencyOf(fresh))} ${fresh.total.toLocaleString('id-ID')} menjadi ${currencyPrefix(currencyOf(updated))} ${updated.total.toLocaleString('id-ID')}.`
+                  : `Rincian PV dan ${title} telah disesuaikan.`,
+                ...review.findings,
+              ].join(' '),
             ),
           ],
         },
@@ -294,7 +377,7 @@ export function retryPurchase(actorId: string, id: string, input: PurchaseRetryI
               person,
               delivery.attemptedAt
                 ? 'Hasil pengiriman Accurate diperiksa ulang'
-                : 'Faktur Pembelian dikirim ulang ke Accurate',
+                : 'Dokumen PV dikirim ulang ke Accurate',
               voucher.version,
             ),
           ],

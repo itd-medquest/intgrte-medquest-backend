@@ -7,6 +7,8 @@ export type PurchaseMaster = {
   unitName?: string;
   units?: string[];
   itemType?: string;
+  accountType?: string;
+  currencyCode?: string;
 };
 export type PurchaseHeader = {
   formNumber: string;
@@ -27,11 +29,21 @@ export type PurchaseLine = {
   discount: number;
 };
 export type PurchaseReview = PurchaseHeader & {
+  destination?: 'purchase' | 'expense' | 'payment';
+  automatic?: boolean;
+  payableId?: string;
+  bankId?: string;
+  payee?: string;
+  dueDate?: string;
   vendorId: string;
   rate?: number;
   lines: PurchaseLine[];
 };
 export type SavedPurchaseReview = PurchaseReview & {
+  payable?: PurchaseMaster;
+  bank?: PurchaseMaster;
+  approvedTotal?: number;
+  findings?: string[];
   vendorNo: string;
   vendorName: string;
   masters: Record<string, PurchaseMaster>;
@@ -55,6 +67,8 @@ export type PurchaseDelivery = {
   databaseId: string;
   branchId: string;
   currencyCode: string;
+  destination?: 'purchase' | 'expense' | 'payment';
+  remoteId?: string;
   payload: AccuratePayload;
   total: number;
   attemptedAt?: string;

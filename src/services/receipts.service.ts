@@ -63,11 +63,12 @@ const day = (value: string) =>
 
 /** Shared read-only projection used by receipt history and dashboard metrics. */
 export async function receiptOverviewRows(context?: DbExecutor) {
-  const [sources, saved, companies, checks] = await Promise.all([
+  const [sources, saved, companies, checks, removed] = await Promise.all([
     receipts.sources(context),
     receipts.list(context),
     branches.list(context),
     receiptChecks.list(context),
+    audits.deletedReceiptSources(context),
   ]);
   type Row = {
     mode: 'simulation' | 'live';
@@ -97,6 +98,7 @@ export async function receiptOverviewRows(context?: DbExecutor) {
   const seen = new Set<string>();
   const companyName = (id: string) => companies.find((row) => row.id === id)?.name ?? id;
   const sourceErrors = new Map<string, string>();
+  const deleted = new Set(removed.map((row) => row.action + ':' + row.id));
   for (const source of sources) {
     const records = saved
       .filter(
@@ -105,6 +107,9 @@ export async function receiptOverviewRows(context?: DbExecutor) {
           isSimulationReceipt(row.draft) === (source.mode === 'simulation'),
       )
       .map((row) => row.draft);
+    // A receipt can be projected from a synced invoice even without a saved stage.
+    if (!records.length && deleted.has(`receipt.failed.delete.${source.mode}:${source.invoiceId}`))
+      continue;
     let groups: ReceiptSourceGroup[];
     try {
       groups = sourceGroups(source);
@@ -149,7 +154,7 @@ export async function receiptOverviewRows(context?: DbExecutor) {
         ),
     );
     const problem = stages.find(
-      (row) => row.status === 'NEEDS_REVIEW' || (row.status === 'DRAFT' && row.error),
+      (row) => ['FAILED', 'NEEDS_REVIEW'].includes(row.status) || (row.status === 'DRAFT' && row.error),
     );
     const processing = stages.find((row) => ['QUEUED', 'SENDING'].includes(row.status));
     const draftStage = stages.find((row) => row.status === 'DRAFT');
@@ -224,7 +229,7 @@ export async function receiptOverviewRows(context?: DbExecutor) {
   }
   for (const entries of orphaned.values()) {
     const chosen =
-      entries.find(({ draft }) => draft.status === 'NEEDS_REVIEW') ??
+      entries.find(({ draft }) => ['FAILED', 'NEEDS_REVIEW'].includes(draft.status)) ??
       entries.find(({ draft }) => ['QUEUED', 'SENDING', 'DRAFT'].includes(draft.status)) ??
       entries[0];
     const { draft, invoiceNumber, customer } = chosen;
@@ -256,7 +261,7 @@ export async function receiptOverviewRows(context?: DbExecutor) {
       gross,
       grouped: payments.some((payment) => payment.id.endsWith(':collection')),
       paymentCount: payments.length,
-      status: draft.status === 'DRAFT' ? 'NEEDS_REVIEW' : draft.status,
+      status: ['DRAFT', 'FAILED'].includes(draft.status) ? 'NEEDS_REVIEW' : draft.status,
       draft: publicDraft(draft),
       error,
       settlement: {

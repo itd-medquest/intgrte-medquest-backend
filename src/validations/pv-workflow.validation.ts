@@ -1,4 +1,9 @@
-import { amountPrecisionMessage, currencies, currencyOf, validAmount } from '../utils/pv-currency.js';
+import {
+  amountPrecisionMessage,
+  currencies,
+  currencyOf,
+  validAmount,
+} from '../utils/pv-currency.js';
 import { purchaseHeader } from './pv-purchase.validation.js';
 import { z } from 'zod';
 import { createInsertSchema } from 'drizzle-zod';
@@ -51,6 +56,7 @@ const invoice = z
   .object({
     currency: z.enum(currencies).optional(),
     id,
+    manualEntry: z.boolean().optional(),
     sourceId: id.optional(),
     vendor: text(160),
     invoiceNumber: text(160),
@@ -98,6 +104,7 @@ export const savePVInput = createInsertSchema(pvDocuments)
     commandId: z.uuid(),
     expectedVersion: z.number().int().positive().optional(),
     department: z.enum(departments),
+    attachmentIds: z.array(z.uuid()).max(10).optional(),
     invoices: z.array(invoice).max(100),
     paymentType: z.enum(['bank', 'cash']),
     paidTo: z.object({ name: text(160), bank: text(160), accountNumber: text(100) }).strict(),
@@ -165,22 +172,35 @@ export const savePVInput = createInsertSchema(pvDocuments)
         message: 'Tambahkan minimal satu invoice.',
       });
     value.invoices.forEach((line, index) => {
-      if (!line.sourceId)
+      if (
+        line.manualEntry &&
+        (value.invoices.length !== 1 || line.sourceId || line.fileName || line.reading)
+      )
+        ctx.addIssue({
+          code: 'custom',
+          path: ['invoices', index],
+          message: 'Pisahkan entri manual dari hasil unggahan.',
+        });
+      if (!line.manualEntry && !line.sourceId)
         ctx.addIssue({
           code: 'custom',
           path: ['invoices', index, 'sourceId'],
           message: 'Upload dokumen sumber sebelum mengajukan.',
         });
       for (const key of ['date', 'dueDate'] as const) {
+        if (key === 'dueDate' && !line.dueDate) continue;
         if (!z.iso.date().safeParse(line[key]).success)
           ctx.addIssue({
             code: 'custom',
             path: ['invoices', index, key],
-            message: 'Isi tanggal invoice dan jatuh tempo yang valid.',
+            message: 'Gunakan tanggal dokumen atau jatuh tempo yang valid.',
           });
       }
     });
   });
+export const deleteDraftInput = z
+  .object({ commandId: z.uuid(), version: z.number().int().positive() })
+  .strict();
 export const approvalTitleInput = z
   .object({
     commandId: z.uuid(),

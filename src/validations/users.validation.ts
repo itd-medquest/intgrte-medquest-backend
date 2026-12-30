@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { user } from '../db/schema/auth.schema.js';
 import { accessGrantsSchema } from './access.validation.js';
 
-export const rolesSchema = z.enum(['super_admin', 'finance', 'viewer']);
+export const rolesSchema = z.enum(['super_admin', 'director', 'employee', 'finance', 'viewer']);
 export const publicUserSchema = createSelectSchema(user)
   .pick({
     id: true,

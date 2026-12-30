@@ -245,6 +245,38 @@ test('shared Settings works through Command permission without granting invoice 
   assert.equal((await request('/imports/overview', 'custom')).status, 403);
   assert.equal((await request('/users', 'custom')).status, 403);
 });
+
+for (const role of ['director', 'employee']) {
+  test(`${role} starts without workspace access and can receive manual grants`, async () => {
+    const response = await request('/users', 'admin', 'POST', {
+      name: `${role} Test`,
+      email: `${role}@access.example.test`,
+      password,
+      role,
+    });
+    assert.equal(response.status, 201);
+    const { id } = await response.json();
+    const { access, accessVersion } = await accessSnapshot(id, role);
+    assert.deepEqual(access, []);
+    await login(role);
+    assert.equal((await request('/dashboard', role)).status, 403);
+    assert.equal((await request('/users', role)).status, 403);
+    assert.equal(hasMenu({ role }, 'recap.pvApprovals'), false);
+    const custom = [{ workspace: 'recap', menus: ['dashboard'] }];
+    const updated = await request(`/users/${id}`, 'admin', 'POST', {
+      role,
+      active: true,
+      access: custom,
+      accessVersion,
+    });
+    assert.equal(updated.status, 200);
+    assert.deepEqual((await accessSnapshot(id, role)).access, custom);
+    await login(role);
+    assert.equal((await request('/dashboard', role)).status, 200);
+    assert.equal((await request('/invoices', role)).status, 403);
+  });
+}
+
 test('creating and promoting users stores grants; SA remains full access and changes are audited', async () => {
   const response = await request('/users', 'admin', 'POST', {
     name: 'New Access User',

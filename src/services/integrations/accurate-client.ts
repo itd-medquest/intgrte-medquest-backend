@@ -72,6 +72,31 @@ export function accurateHost(input: string) {
     throw new HttpError(502, 'Host hasil koneksi harus merupakan HTTPS Accurate resmi.');
   return url.origin;
 }
+// Only extrapolate a single consecutive counter, never submit this estimate.
+export function estimatePVNumber(latest?: string, previous?: string) {
+  if (!latest || !previous) return;
+  const parts = latest.split(/(\d+)/);
+  const prior = previous.split(/(\d+)/);
+  const changed = parts.map((v, i) => (v !== prior[i] ? i : -1)).filter((i) => i >= 0);
+  const index = changed[0];
+  if (
+    parts.length !== prior.length ||
+    changed.length !== 1 ||
+    index % 2 !== 1 ||
+    parts[index].length > 12 ||
+    (parts[index].length === 4 && /^20\d{2}$/.test(parts[index]) && index > 1) ||
+    Number(parts[index]) !== Number(prior[index]) + 1
+  )
+    return;
+  parts[index] = String(Number(parts[index]) + 1).padStart(parts[index].length, '0');
+  return parts.join('');
+}
+const pvModules = {
+  purchase: 'purchase-invoice',
+  expense: 'expense',
+  payment: 'other-payment',
+} as const;
+type PVDestination = keyof typeof pvModules;
 export class AccurateClient {
   private purchaseMaster(kind: PurchaseMasterKind, value: unknown): PurchaseMaster {
     const row = object(value);
@@ -84,6 +109,12 @@ export class AccurateClient {
       ),
       unitName: text(row.unit1Name) || text(object(row.unit1).name),
       itemType: text(row.itemType),
+      ...(kind === 'glaccount'
+        ? {
+            accountType: text(row.accountType),
+            currencyCode: text(object(row.currency).code ?? row.currencyCode),
+          }
+        : {}),
       units: [
         ...new Set(
           [1, 2, 3, 4, 5]
@@ -98,6 +129,7 @@ export class AccurateClient {
     kind: PurchaseMasterKind,
     search: string,
     page = 1,
+    payable?: 'true' | 'bank',
   ) {
     const url = new URL(`${profile.host}/accurate/api/${kind}/list.do`);
     url.searchParams.set('sp.page', String(page));
@@ -112,6 +144,14 @@ export class AccurateClient {
             ? 'id,no,name,itemType'
             : 'id,no,name',
     );
+    if (kind === 'glaccount' && payable) {
+      url.searchParams.set(
+        'filter.accountType.val',
+        payable === 'bank' ? 'CASH_BANK' : 'OTHER_CURRENT_LIABILITY',
+      );
+      url.searchParams.set('filter.leafOnly', 'true');
+      url.searchParams.set('filter.suspended', 'false');
+    }
     if (search) {
       url.searchParams.set('filter.keywords.op', 'CONTAIN');
       url.searchParams.set('filter.keywords.val', search);
@@ -134,60 +174,104 @@ export class AccurateClient {
       throw new HttpError(422, 'Master Accurate tidak ditemukan atau tidak sesuai.');
     return master;
   }
-  async purchaseInvoiceDetail(profile: AccurateProfile, id: string) {
+  async previewPVNumber(profile: AccurateProfile, branchId: string, module: PVDestination) {
+    const url = new URL(`${profile.host}/accurate/api/${pvModules[module]}/list.do`);
+    url.search = new URLSearchParams({
+      'filter.branchId.op': 'EQUAL',
+      'filter.branchId.val': branchId,
+      'sp.pageSize': '20',
+      'sp.sort': 'id|desc',
+      fields: 'id,number',
+    }).toString();
+    const { d } = await this.request(url.href, 'GET');
+    const numbers = Array.isArray(d)
+      ? d.map((value) => text(object(value).number)).filter(Boolean)
+      : [];
+    const [latest, ...older] = numbers;
+    if (!latest || latest.includes('//')) return { latest };
+    const pattern = (number: string) => number.replace(/\d+/g, '#');
+    const previous = older.find((number) => pattern(number) === pattern(latest));
+    const estimate = estimatePVNumber(latest, previous);
+    return { latest, estimate: estimate && !numbers.includes(estimate) ? estimate : undefined };
+  }
+  async purchaseInvoiceDetail(
+    profile: AccurateProfile,
+    id: string,
+    module: PVDestination = 'purchase',
+  ) {
     const response = await this.request(
-      `${profile.host}/accurate/api/purchase-invoice/detail.do?id=${encodeURIComponent(id)}`,
+      `${profile.host}/accurate/api/${pvModules[module]}/detail.do?id=${encodeURIComponent(id)}`,
       'GET',
     );
     const row = object(response.d ?? response.r);
-    const total = Number(row.totalAmount);
-    if (identifier(row.id) !== id || !Number.isFinite(total))
-      throw new AccurateWriteUncertain('Hasil Faktur Pembelian belum dapat diverifikasi.');
+    const total = Number(row.totalAmount ?? (module !== 'purchase' ? row.amount : undefined));
+    if (!id || identifier(row.id) !== id || !Number.isFinite(total))
+      throw new AccurateWriteUncertain('Hasil pencatatan PV belum dapat diverifikasi.');
+    const payable = object(module === 'payment' ? row.bank : row.expensePayable);
     return {
       id,
       number: text(row.number),
       billNumber: text(row.billNumber),
       vendorNo: text(object(row.vendor).vendorNo ?? object(row.vendor).no ?? row.vendorNo),
       branchId: identifier(object(row.branch).id ?? row.branchId),
-      currencyCode: text(object(row.currency).code ?? row.currencyCode),
+      currencyCode: text(
+        object(row.currency).code ?? row.currencyCode ?? object(payable.currency).code,
+      ),
       date: text(row.transDate),
+      dueDate: text(row.dueDate),
+      numericField1: text(row.numericField1),
+      dateField1: text(row.dateField1),
+      bankNo: text(row.bankNo ?? object(row.bank).no),
+      payee: text(row.payee),
+      payableNo: text(payable.no ?? row.expensePayableNo),
+      description: text(row.description),
       total,
     };
   }
-  async findPurchaseInvoice(profile: AccurateProfile, number: string) {
-    const url = new URL(`${profile.host}/accurate/api/purchase-invoice/list.do`);
-    url.searchParams.set('filter.number.op', 'EQUAL');
-    url.searchParams.set('filter.number.val', number);
-    url.searchParams.set('fields', 'id,number');
-    url.searchParams.set('sp.pageSize', '20');
+  async findPurchaseInvoice(
+    profile: AccurateProfile,
+    number: string,
+    module: PVDestination = 'purchase',
+    marker = false,
+  ) {
+    const url = new URL(`${profile.host}/accurate/api/${pvModules[module]}/list.do`);
+    const filter = module !== 'purchase' || marker ? 'filter.keywords' : 'filter.number';
+    url.searchParams.set(filter + '.op', module !== 'purchase' || marker ? 'CONTAIN' : 'EQUAL');
+    url.searchParams.set(filter + '.val', number);
+    url.searchParams.set('fields', marker ? 'id,number,description' : 'id,number');
+    url.searchParams.set('sp.pageSize', '100');
     const response = await this.request(url.href, 'GET');
-    if (!Array.isArray(response.d))
-      throw new HttpError(502, 'Pencarian Faktur Pembelian tidak dikenali.');
-    const matches = response.d.map(object).filter((row) => text(row.number) === number);
+    if (!Array.isArray(response.d) || response.d.length >= 100)
+      throw new HttpError(502, 'Pencarian nomor Accurate belum dapat dipastikan.');
+    const matches = response.d
+      .map(object)
+      .filter((row) =>
+        marker
+          ? text(row.description).startsWith(number)
+          : text(row.number).toLowerCase() === number.toLowerCase(),
+      );
     if (matches.length > 1)
-      throw new HttpError(422, 'No. Form Accurate tidak unik. Periksa faktur sebelum melanjutkan.');
+      throw new HttpError(422, 'Nomor Accurate tidak unik. Periksa dokumen sebelum melanjutkan.');
     return matches.length
-      ? this.purchaseInvoiceDetail(profile, identifier(matches[0].id))
+      ? this.purchaseInvoiceDetail(profile, identifier(matches[0].id), module)
       : undefined;
   }
-  async savePurchaseInvoice(profile: AccurateProfile, payload: AccuratePayload) {
+  async savePurchaseInvoice(
+    profile: AccurateProfile,
+    payload: AccuratePayload,
+    module: PVDestination = 'purchase',
+  ) {
     const response = await this.request(
-      `${profile.host}/accurate/api/purchase-invoice/save.do`,
+      `${profile.host}/accurate/api/${pvModules[module]}/save.do`,
       'POST',
       payload,
     );
     const id = identifier(object(response.r ?? response.d).id);
     if (!id)
       throw new AccurateWriteUncertain(
-        'Respons pengiriman Faktur Pembelian belum memuat ID. Periksa hasil di Accurate.',
+        'Respons Accurate belum memuat ID. Periksa hasil di Accurate.',
       );
-    try {
-      return await this.purchaseInvoiceDetail(profile, id);
-    } catch {
-      throw new AccurateWriteUncertain(
-        'Faktur mungkin sudah terbentuk, tetapi hasilnya belum dapat dibaca. Periksa ulang sinkronisasi.',
-      );
-    }
+    return id;
   }
   constructor(private readonly credentials: AccurateCredentials) {}
   private redact(message: string) {
@@ -320,7 +404,12 @@ export class AccurateClient {
   async customerSetupList(
     profile: AccurateProfile,
     kind:
-      'customer' | 'customer-category' | 'branch' | 'currency' | 'price-category' | 'payment-term',
+      | 'customer'
+      | 'customer-category'
+      | 'branch'
+      | 'currency'
+      | 'price-category'
+      | 'payment-term',
     params: Record<string, string> = {},
   ) {
     const url = new URL(`${profile.host}/accurate/api/${kind}/list.do`);
