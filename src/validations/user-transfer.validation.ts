@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { rolesSchema } from './users.validation.js';
 
 const id = z.string().min(1).max(100);
 const instant = z.coerce.date();
@@ -13,7 +14,7 @@ export const loginTransferSchema = z
             email: z.email().max(320),
             emailVerified: z.boolean(),
             image: z.string().nullable(),
-            role: z.enum(['super_admin', 'finance', 'viewer']),
+            role: rolesSchema,
             active: z.boolean(),
             createdAt: instant,
             updatedAt: instant,

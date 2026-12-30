@@ -11,11 +11,14 @@ export const purchaseHeader = z
   .strict();
 export const purchaseReview = purchaseHeader
   .extend({
-    formNumber: text(160).min(1, 'Isi No. Form Faktur Pembelian.'),
-    invoiceNumber: text(160).min(1, 'Isi No. Faktur pemasok.'),
-    date: z.iso.date({ error: 'Isi tanggal invoice yang valid.' }),
-    vendorId: text(100).min(1, 'Pilih pemasok dari Accurate.'),
-    paymentTerm: text(160).min(1, 'Pilih syarat pembayaran dari Accurate.'),
+    destination: z.enum(['purchase', 'expense', 'payment']).optional(),
+    automatic: z.boolean().optional(),
+    payableId: text(100).optional(),
+    bankId: text(100).optional(),
+    payee: text(255).optional(),
+    dueDate: z.iso.date().optional(),
+    vendorId: text(100),
+    date: z.iso.date({ error: 'Isi tanggal transaksi yang valid.' }),
     rate: z.number().positive('Kurs transaksi harus lebih dari 0.').max(1000000000).optional(),
     lines: z
       .array(
@@ -40,7 +43,33 @@ export const purchaseReview = purchaseHeader
       .min(1)
       .max(200),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    const issue = (key: string, message: string) =>
+      ctx.addIssue({ code: 'custom', path: [key], message });
+    if (!data.automatic && !data.formNumber)
+      issue(
+        'formNumber',
+        data.destination === 'payment'
+          ? 'Isi No. Pembayaran.'
+          : 'Isi No. Form Faktur Pembelian atau No. Beban.',
+      );
+    if (data.destination === 'payment') {
+      if (!data.bankId) issue('bankId', 'Pilih akun kas/bank.');
+      if (!data.payee) issue('payee', 'Isi penerima pembayaran.');
+      if (data.lines.some((line) => line.kind !== 'expense'))
+        issue('lines', 'Gunakan akun untuk setiap rincian pembayaran.');
+    } else if (data.destination === 'expense') {
+      if (!data.payableId) issue('payableId', 'Pilih akun Hutang Beban.');
+      if (!data.dueDate) issue('dueDate', 'Isi jatuh tempo beban.');
+      if (data.lines.some((line) => line.kind !== 'expense'))
+        issue('lines', 'Gunakan akun beban untuk setiap rincian.');
+    } else {
+      if (!data.vendorId) issue('vendorId', 'Pilih pemasok dari Accurate.');
+      if (!data.invoiceNumber) issue('invoiceNumber', 'Isi No. Faktur pemasok.');
+      if (!data.paymentTerm) issue('paymentTerm', 'Pilih syarat pembayaran dari Accurate.');
+    }
+  });
 export const purchaseSaveInput = z
   .object({
     commandId: z.uuid(),
@@ -55,7 +84,16 @@ export const purchaseRetryInput = z
 export const purchaseMasterQuery = z
   .object({
     companyId: text(100).min(1),
-    kind: z.enum(['vendor', 'item', 'glaccount', 'payment-term']),
+    kind: z.enum([
+      'vendor',
+      'item',
+      'glaccount',
+      'payment-term',
+      'purchase-number',
+      'expense-number',
+      'payment-number',
+    ]),
+    payable: z.enum(['true', 'bank']).optional(),
     search: text(100).default(''),
     page: z.coerce.number().int().min(1).max(1000).default(1),
     masterId: text(100).min(1).optional(),

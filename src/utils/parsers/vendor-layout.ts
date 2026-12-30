@@ -41,7 +41,8 @@ export function rowSegments(row: Pick<VendorRow, 'tokens'>) {
 
 export function labeledValue(input: VendorRow[], label: RegExp) {
   for (const row of input) {
-    for (const segment of rowSegments(row)) {
+    const columns = rowSegments(row);
+    for (const [index, segment] of columns.entries()) {
       const match = segment.text.match(label);
       if (!match) continue;
       const inline = segment.text
@@ -49,6 +50,14 @@ export function labeledValue(input: VendorRow[], label: RegExp) {
         .replace(/^[\s:#]+/, '')
         .trim();
       if (inline) return inline;
+      // Wide two-column forms often place the value on the same baseline.
+      const adjacent = columns[index + 1]?.text;
+      if (
+        adjacent &&
+        /[:#]$/.test(segment.text) &&
+        /^(?=[\w./-]*\d)[\w./-]+(?:\s+[a-z]+\.?\s+\d{4})?$/i.test(adjacent)
+      )
+        return adjacent;
       const below = input.filter(
         (candidate) => candidate.y < row.y - 3 && candidate.y > row.y - 32,
       );

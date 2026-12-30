@@ -83,6 +83,7 @@ export async function snapshot(actorId: string) {
     )
   )
     throw new HttpError(403, 'Anda tidak memiliki akses Payment Voucher.');
+  const counters = await repo.voucherCounters(referenceYear());
   const directory = ownDirectory(env, actor);
   const lists = records.lists.filter((list) => canSeeList(env, actor, list));
   const companies = env.companies.filter((company) =>
@@ -116,7 +117,15 @@ export async function snapshot(actorId: string) {
     nextReferences: Object.fromEntries(
       companies.map((company) => {
         try {
-          return [company.id, nextReference(records, company.id)];
+          const next = counters.find((counter) => counter.companyId === company.id)?.next;
+          return [
+            company.id,
+            next === undefined
+              ? nextReference(records, company.id)
+              : next > 9999
+                ? null
+                : String(next).padStart(4, '0'),
+          ];
         } catch {
           return [company.id, null];
         }
@@ -217,6 +226,37 @@ export async function command(
     throw error;
   }
 }
+export function deleteDraft(
+  actorId: string,
+  id: string,
+  input: { commandId: string; version: number },
+) {
+  return command(
+    actorId,
+    input.commandId,
+    'delete-draft',
+    { id, ...input },
+    'pvRequests',
+    async (tx) => {
+      const record = await repo.document(id, tx);
+      if (!record || !('requesterId' in record.payload))
+        throw new HttpError(404, 'Draft tidak ditemukan.');
+      const voucher = record.payload;
+      if (voucher.requesterId !== actorId)
+        throw new HttpError(403, 'Hanya pemilik draft yang dapat menghapusnya.');
+      personFor(await environment(tx), actorId, 'requester', voucher.companyId, voucher.department);
+      if (voucher.status !== 'draft' || voucher.version !== input.version)
+        throw new HttpError(409, 'Pengajuan telah berubah atau sudah diajukan. Muat ulang daftar.');
+      // Retain signed revisions, source files and the original reference for audit.
+      await repo.updateDocument(
+        id,
+        { ...voucher, deletedAt: new Date().toISOString(), version: voucher.version + 1 },
+        tx,
+      );
+      return { id };
+    },
+  );
+}
 export function savePV(actorId: string, input: SavePVInput, id?: string) {
   return command(
     actorId,
@@ -238,7 +278,25 @@ export function savePV(actorId: string, input: SavePVInput, id?: string) {
           input.invoices.flatMap((invoice) => (invoice.sourceId ? [invoice.sourceId] : [])),
         ),
       ];
-      const sources = await repo.files(sourceIds, tx);
+      const attachmentIds = [
+        ...new Set(input.attachmentIds ?? previous?.attachments?.map((file) => file.sourceId)),
+      ];
+      const sources = await repo.files([...sourceIds, ...attachmentIds], tx);
+      let attachmentBytes = 0;
+      const attachments = attachmentIds.map((sourceId) => {
+        const file = sources.find((item) => item.id === sourceId);
+        if (
+          !file ||
+          file.purpose !== 'attachment' ||
+          file.companyId !== input.companyId ||
+          (file.documentId ? file.documentId !== id : file.ownerId !== actorId)
+        )
+          throw new HttpError(403, 'Lampiran bukan milik pengajuan atau PT ini.');
+        attachmentBytes += file.size;
+        return { sourceId, name: file.name, size: file.size };
+      });
+      if (attachmentBytes > 25 * 1024 * 1024)
+        throw new HttpError(422, 'Total lampiran tambahan maksimal 25 MB.');
       for (const sourceId of sourceIds) {
         const source = sources.find((source) => source.id === sourceId);
         if (
@@ -256,6 +314,7 @@ export function savePV(actorId: string, input: SavePVInput, id?: string) {
         current,
         {
           ...input,
+          attachments,
           invoices: input.invoices.map((invoice) => ({
             ...invoice,
             fileName:
@@ -301,7 +360,7 @@ export function savePV(actorId: string, input: SavePVInput, id?: string) {
       }
       await attachProofs(voucher, tx);
       await repo.updateDocument(voucher.id, voucher, tx);
-      await repo.attachFiles(sourceIds, voucher.id, tx);
+      await repo.attachFiles([...sourceIds, ...attachmentIds], voucher.id, tx);
       return { id: voucher.id };
     },
   );
@@ -365,12 +424,12 @@ export function decidePV(
         if (input.reviewed !== true)
           throw new HttpError(
             422,
-            'Konfirmasikan bahwa rincian PV dan Faktur Pembelian sudah diperiksa sebelum menyetujui.',
+            'Konfirmasikan bahwa rincian PV dan dokumen Accurate sudah diperiksa sebelum menyetujui.',
           );
         if (document.purchaseReview && input.purchaseRevision !== (document.purchaseRevision ?? 0))
           throw new HttpError(
             409,
-            'Pemeriksaan Faktur Pembelian berubah. Muat ulang dan periksa kembali sebelum menyetujui.',
+            'Pemeriksaan dokumen Accurate berubah. Muat ulang dan periksa kembali sebelum menyetujui.',
           );
       }
       if (
@@ -383,7 +442,7 @@ export function decidePV(
       )
         throw new HttpError(
           422,
-          'Lengkapi dan simpan pemeriksaan Faktur Pembelian sebelum approval Checked by.',
+          'Lengkapi dan simpan pemeriksaan dokumen Accurate sebelum approval Checked by.',
         );
       if (!input.returned && input.jobTitle !== undefined && input.jobTitle.trim() !== position)
         throw new HttpError(409, 'Jabatan PV terkunci pada tahap ini.');
@@ -422,12 +481,20 @@ export function decidePV(
           );
           updated.purchaseSync = { status: 'queued' };
           updated.history.push(
-            event(person, 'Faktur Pembelian masuk antrean sinkronisasi Accurate', updated.version),
+            event(
+              person,
+              updated.purchaseReview?.destination === 'payment'
+                ? 'Kas & Bank - Pembayaran masuk antrean sinkronisasi Accurate'
+                : updated.purchaseReview?.destination === 'expense'
+                  ? 'Pencatatan Beban masuk antrean sinkronisasi Accurate'
+                  : 'Faktur Pembelian masuk antrean sinkronisasi Accurate',
+              updated.version,
+            ),
           );
         } catch {
           updated.purchaseSync = {
             status: 'needs_review',
-            error: 'Checked by perlu melengkapi data Faktur Pembelian sebelum dikirim ke Accurate.',
+            error: 'Checked by perlu melengkapi data pencatatan sebelum dikirim ke Accurate.',
           };
           updated.history.push(
             event(person, 'Sinkronisasi Accurate menunggu pemeriksaan Checked by', updated.version),

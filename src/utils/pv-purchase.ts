@@ -46,6 +46,12 @@ export function resolvedPurchaseLines(voucher: Voucher, review: PurchaseReview) 
 
 export function purchaseReviewKey(voucher: Voucher, review: PurchaseReview) {
   return JSON.stringify({
+    destination: review.destination ?? 'purchase',
+    automatic: !!review.automatic,
+    payableId: review.payableId,
+    bankId: review.bankId,
+    payee: review.payee,
+    dueDate: review.dueDate,
     formNumber: review.formNumber.trim(),
     invoiceNumber: review.invoiceNumber.trim(),
     date: review.date,
@@ -87,39 +93,81 @@ export function purchaseVoucher(voucher: Voucher, review: PurchaseReview): Vouch
     ...voucher,
     descriptionRows,
     total,
-    subtotal: sumAmounts(
-      lines.filter((line) => line.kind === 'item').map((line) => line.amount),
-      currencyOf(voucher),
-    ),
-    tax: sumAmounts(
-      lines.filter((line) => line.kind === 'expense').map((line) => line.amount),
-      currencyOf(voucher),
-    ),
+    subtotal:
+      review.destination === 'expense' || review.destination === 'payment'
+        ? total
+        : sumAmounts(
+            lines.filter((line) => line.kind === 'item').map((line) => line.amount),
+            currencyOf(voucher),
+          ),
+    tax:
+      review.destination === 'expense' || review.destination === 'payment'
+        ? 0
+        : sumAmounts(
+            lines.filter((line) => line.kind === 'expense').map((line) => line.amount),
+            currencyOf(voucher),
+          ),
     description: descriptions.map((row) => row.description).join('; '),
   };
 }
 
 export function purchasePayload(voucher: Voucher, review: SavedPurchaseReview) {
   const currency = currencyOf(voucher);
-  if (!review.formNumber || !review.invoiceNumber || !/^\d{4}-\d{2}-\d{2}$/.test(review.date))
+  const expense = review.destination === 'expense' || review.destination === 'payment';
+  if (
+    (!review.automatic && !review.formNumber) ||
+    (!expense && !review.invoiceNumber) ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(review.date)
+  )
     throw new Error('Lengkapi No. Form, No. Faktur, dan tanggal invoice.');
   if (currency !== 'IDR' && !review.rate)
     throw new Error('Isi kurs transaksi untuk mata uang asing.');
   const lines = resolvedPurchaseLines(voucher, review);
+  const date = review.date.split('-').reverse().join('/');
+  const common = {
+    ...(!review.automatic ? { number: review.formNumber } : {}),
+    transDate: date,
+    branchId: review.branchId,
+    description: review.description,
+    ...(review.rate ? { rate: String(review.rate) } : {}),
+  };
+  if (expense) {
+    const data: Record<string, string> = { ...common };
+    if (review.destination === 'payment') {
+      if (!review.bank?.code || review.bank.accountType !== 'CASH_BANK' || !review.payee?.trim())
+        throw new Error('Lengkapi akun kas/bank dan penerima pembayaran.');
+      data.bankNo = review.bank.code;
+      data.payee = review.payee.trim();
+    } else if (!review.payable?.code || !review.dueDate)
+      throw new Error('Lengkapi Hutang Beban dan jatuh tempo.');
+    else {
+      data.expensePayableNo = review.payable.code;
+      data.dueDate = review.dueDate.split('-').reverse().join('/');
+    }
+    lines.forEach((line, index) => {
+      const account = review.masters[line.rowId]?.code;
+      if (!account || line.kind !== 'expense')
+        throw new Error('Pilih akun untuk setiap rincian beban.');
+      const key = `detailAccount[${index}]`;
+      data[`${key}.accountNo`] = account;
+      data[`${key}.amount`] = String(line.amount);
+      data[`${key}.expenseName`] = line.description;
+    });
+    return data;
+  }
   const payload: Record<string, string> = {
+    ...common,
+    numericField1: '1',
+    dateField1: date,
     vendorNo: review.vendorNo,
     billNumber: review.invoiceNumber,
-    number: review.formNumber,
-    transDate: review.date.split('-').reverse().join('/'),
-    branchId: review.branchId,
-    shipDate: review.date.split('-').reverse().join('/'),
+    shipDate: date,
     currencyCode: currency,
-    description: review.description,
     paymentTermName: review.paymentTerm,
     taxable: 'false',
     inclusiveTax: 'false',
   };
-  if (review.rate) payload.rate = String(review.rate);
+
   let itemIndex = 0,
     expenseIndex = 0;
   for (const line of lines) {
@@ -151,13 +199,6 @@ export function purchasePayload(voucher: Voucher, review: SavedPurchaseReview) {
     }
   }
   if (!itemIndex) throw new Error('Tambahkan minimal satu barang/jasa Accurate.');
-  if (
-    sumAmounts(
-      lines.map((line) => line.amount),
-      currency,
-    ) !== voucher.total
-  )
-    throw new Error('Total Faktur Pembelian harus sama dengan total PV yang disetujui.');
   return payload;
 }
 
@@ -168,15 +209,22 @@ export function makePurchaseDelivery(
 ): PurchaseDelivery {
   const review = voucher.purchaseReview;
   if (!review) throw new Error('Checked by perlu melengkapi data Faktur Pembelian.');
+  const id = crypto.randomUUID();
+  const payload = purchasePayload(voucher, review);
+  if (review.automatic) payload.description = `[PV-${id}] ${review.description}`;
   return {
-    id: crypto.randomUUID(),
+    id,
+    destination: review.destination,
     actorId,
     role,
     sourceVersion: voucher.version,
     databaseId: review.databaseId,
     branchId: review.branchId,
     currencyCode: currencyOf(voucher),
-    payload: purchasePayload(voucher, review),
-    total: voucher.total,
+    payload,
+    total: sumAmounts(
+      resolvedPurchaseLines(voucher, review).map((line) => line.amount),
+      currencyOf(voucher),
+    ),
   };
 }

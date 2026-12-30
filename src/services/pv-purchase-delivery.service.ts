@@ -20,21 +20,42 @@ function verify(
   result: Awaited<ReturnType<AccurateClient['purchaseInvoiceDetail']>>,
   delivery: PurchaseDelivery,
 ) {
-  const date = /^\d{4}-\d{2}-\d{2}/.test(result.date)
-    ? result.date.slice(0, 10).split('-').reverse().join('/')
-    : result.date;
+  const format = (date: string) =>
+    /^\d{4}-\d{2}-\d{2}/.test(date) ? date.slice(0, 10).split('-').reverse().join('/') : date;
+  const data = delivery.payload;
+  const different: string[] = [];
   if (
-    result.number !== delivery.payload.number ||
-    result.billNumber !== delivery.payload.billNumber ||
-    result.vendorNo !== delivery.payload.vendorNo ||
-    result.branchId !== delivery.branchId ||
-    result.currencyCode !== delivery.currencyCode ||
-    date !== delivery.payload.transDate ||
-    Math.abs(result.total - delivery.total) > 0.000001
+    !result.number ||
+    (data.number
+      ? result.number !== data.number
+      : !result.description.startsWith(`[PV-${delivery.id}]`))
   )
+    different.push('nomor/referensi');
+  if (delivery.destination === 'payment') {
+    if (result.bankNo !== data.bankNo) different.push('akun kas/bank');
+    if (result.payee !== data.payee) different.push('penerima');
+  } else if (delivery.destination === 'expense') {
+    if (format(result.dueDate) !== data.dueDate) different.push('jatuh tempo');
+    if (result.payableNo !== data.expensePayableNo) different.push('akun Hutang Beban');
+  } else if (result.billNumber !== data.billNumber || result.vendorNo !== data.vendorNo)
+    different.push('nomor faktur atau pemasok');
+  if (
+    data.numericField1 !== undefined &&
+    (!result.numericField1 || Number(data.numericField1) !== Number(result.numericField1))
+  )
+    different.push('Angka 1');
+  if (data.dateField1 && format(result.dateField1) !== data.dateField1) different.push('Tanggal 1');
+  if (result.branchId !== delivery.branchId) different.push('cabang');
+  if (result.currencyCode !== delivery.currencyCode) different.push('mata uang');
+  if (format(result.date) !== data.transDate)
+    different.push(
+      `tanggal dikirim ${data.transDate}, Accurate ${format(result.date) || 'tidak terbaca'}`,
+    );
+  if (Math.abs(result.total - delivery.total) > 0.000001) different.push('total');
+  if (different.length)
     throw new HttpError(
       422,
-      'Faktur Accurate ditemukan tetapi pemasok, nomor, tanggal, cabang, mata uang, atau total berbeda. Periksa Accurate; data tidak ditimpa.',
+      `Periksa dokumen ${result.number} di Accurate. Perbedaan pada ${different.join(', ')}. Data tidak ditimpa.`,
     );
   return result;
 }
@@ -101,7 +122,7 @@ export async function processOnePurchase(): Promise<boolean> {
           purchaseSync: { status: 'processing' },
           history: [
             ...voucher.history,
-            event(person, 'Sinkronisasi Faktur Pembelian Accurate diproses', voucher.version),
+            event(person, 'Sinkronisasi PV ke Accurate diproses', voucher.version),
           ],
         },
         tx,
@@ -126,7 +147,18 @@ export async function processOnePurchase(): Promise<boolean> {
         422,
         'Tujuan database/cabang Accurate berubah. Pengiriman dihentikan untuk diperiksa.',
       );
-    let result = await client.findPurchaseInvoice(profile, delivery.payload.number);
+    const module = delivery.destination ?? 'purchase';
+    const number = delivery.payload.number;
+    let result = delivery.remoteId
+      ? await client.purchaseInvoiceDetail(profile, delivery.remoteId, module)
+      : number || delivery.attemptedAt
+        ? await client.findPurchaseInvoice(
+            profile,
+            number || `[PV-${delivery.id}]`,
+            module,
+            !number,
+          )
+        : undefined;
     if (result && !delivery.attemptedAt)
       throw new HttpError(
         409,
@@ -165,7 +197,8 @@ export async function processOnePurchase(): Promise<boolean> {
           tx,
         );
       });
-      result = await client.savePurchaseInvoice(profile, delivery.payload);
+      delivery.remoteId = await client.savePurchaseInvoice(profile, delivery.payload, module);
+      result = await client.purchaseInvoiceDetail(profile, delivery.remoteId, module);
     }
     const verified = verify(result, delivery);
     outcome = {
@@ -175,13 +208,21 @@ export async function processOnePurchase(): Promise<boolean> {
       syncedAt: new Date().toISOString(),
     };
   } catch (error) {
-    if (error instanceof AccurateRequestRejected && error.vendorStatus < 500)
+    if (
+      !delivery.remoteId &&
+      !delivery.attemptedAt &&
+      error instanceof AccurateRequestRejected &&
+      error.vendorStatus < 500
+    )
       attemptedAt = undefined;
     outcome = {
       status: error instanceof AccurateWriteUncertain || attemptedAt ? 'uncertain' : 'failed',
       error:
         error instanceof HttpError
-          ? error.message
+          ? /atribut (angka|tanggal) 1/i.test(error.message)
+            ? error.message +
+              '. Periksa pengaturan atribut wajib di Accurate sebelum mencoba ulang.'
+            : error.message
           : 'Sinkronisasi Accurate belum berhasil. Periksa koneksi dan coba kembali.',
     };
   }
@@ -206,10 +247,10 @@ export async function processOnePurchase(): Promise<boolean> {
           event(
             person,
             outcome.status === 'synced'
-              ? 'Faktur Pembelian berhasil disinkronkan ke Accurate'
+              ? 'Dokumen PV berhasil disinkronkan ke Accurate'
               : outcome.status === 'uncertain'
                 ? 'Hasil sinkronisasi Accurate perlu diperiksa'
-                : 'Sinkronisasi Faktur Pembelian Accurate gagal',
+                : 'Sinkronisasi PV ke Accurate gagal',
             voucher.version,
             outcome.error ?? outcome.accurateNumber,
           ),

@@ -1,5 +1,6 @@
 import { createWorker, PSM } from 'tesseract.js';
 import language from '@tesseract.js-data/eng';
+import { enhanceScan, needsRetry } from './vendor-scan.mjs';
 import { createCanvas } from '@napi-rs/canvas';
 
 function rows(tokens) {
@@ -56,7 +57,8 @@ export async function createVendorOcr() {
     );
     return { tokens, text: data.text.trim(), confidence: data.confidence };
   }
-  async function read(canvas, scale) {
+  // Keep the normal recognition and boxed-field pass intact for clean documents.
+  async function standard(canvas, scale) {
     const result = await recognize(canvas, scale);
     const input = rows(result.tokens);
     const anchors = [];
@@ -133,7 +135,88 @@ export async function createVendorOcr() {
       );
       result.tokens.push(...refined.tokens);
     }
-    return { tokens: result.tokens, confidence: result.confidence };
+    return { tokens: result.tokens, confidence: result.tokens.length ? result.confidence : 0 };
+  }
+  async function sparseScan(canvas, scale, result) {
+    // When noise blanked out the original, suppress it before searching for isolated blocks.
+    if (result.tokens.length < 5) {
+      const filtered = enhanceScan(canvas, true);
+      if (filtered) {
+        const { tokens, confidence } = await recognize(
+          filtered.canvas,
+          scale * filtered.ratio,
+          undefined,
+          PSM.SPARSE_TEXT,
+        );
+        return { tokens, confidence };
+      }
+    }
+    const ratio = Math.min(
+      canvas.width >= 1800 ? 0.48 : 1,
+      Math.sqrt(4500000 / (canvas.width * canvas.height)),
+    );
+    const copy = createCanvas(
+      Math.max(1, Math.round(canvas.width * ratio)),
+      Math.max(1, Math.round(canvas.height * ratio)),
+    );
+    const ctx = copy.getContext('2d');
+    ctx.filter = 'blur(0.83px)';
+    ctx.drawImage(canvas, 0, 0, copy.width, copy.height);
+    const sparse = await recognize(copy, scale * ratio, undefined, PSM.SPARSE_TEXT);
+    // Retain the sharper letterhead and service line for the known TAGIHAN layout.
+    const title = result.tokens.find((t) => /^TAGIHAN$/i.test(t.text));
+    const number = (t) => /^[A-Z0-9]+\/\d+\.[A-Z]\/[IVX1]+\/20\d{2}$/i.test(t.text);
+    if (
+      title &&
+      /\bETOS\s+INDONUSA\b/i.test(result.tokens.map((t) => t.text).join(' ')) &&
+      !result.tokens.some(number) &&
+      sparse.tokens.some(number) &&
+      /Rp[.,]?\s*\d/i.test(sparse.text)
+    ) {
+      const boundary = title.y - (canvas.width / scale) * 0.05;
+      const service = rows(result.tokens).find(
+        ({ tokens }) =>
+          tokens.some((t) => /^service$/i.test(t.text)) &&
+          tokens.some((t) => /^periode$/i.test(t.text)),
+      );
+      const keep = (t) =>
+        service && Math.abs(t.y - service.y) < 3 && t.x < (canvas.width / scale) * 0.8;
+      return {
+        tokens: [
+          ...result.tokens.filter((t) => t.y >= boundary || keep(t)),
+          ...sparse.tokens.filter((t) => t.y < boundary && !keep(t)),
+        ],
+        confidence: Math.min(result.confidence, sparse.confidence),
+      };
+    }
+    return { tokens: sparse.tokens, confidence: sparse.confidence };
+  }
+  const started = Date.now();
+  async function read(canvas, scale) {
+    const original = await standard(canvas, scale);
+    if (!needsRetry(original)) return original;
+    const alternatives = [];
+    // Leave time for the remaining pages within the existing 120 second worker limit.
+    if (Date.now() - started < 60000) {
+      try {
+        const improved = enhanceScan(canvas);
+        if (improved) {
+          const next = await standard(improved.canvas, scale * improved.ratio);
+          if (next.tokens.length) alternatives.push(next);
+        }
+      } catch {
+        // A failed optional pass must not discard an already readable scan.
+      }
+    }
+    if ((!alternatives.length || needsRetry(alternatives[0])) && Date.now() - started < 60000) {
+      try {
+        const sparse = await sparseScan(canvas, scale, original);
+        if (sparse.tokens.length) alternatives.push(sparse);
+      } catch {
+        // Keep completed readings if sparse recognition fails.
+      }
+    }
+    return { ...original, alternatives };
   }
   return {
     async page(page) {

@@ -11,6 +11,7 @@ import * as files from '../services/payment-voucher-files.service.js';
 import { validated } from '../middlewares/validate.js';
 import { completeVendorRead } from '../middlewares/payment-voucher-upload.js';
 import {
+  deleteDraftInput,
   savePVInput,
   decisionPVInput,
   savePVListInput,
@@ -20,7 +21,7 @@ import {
   proofParams,
   proofQuery,
 } from '../validations/pv-workflow.validation.js';
-import { readVendorInvoiceBody } from '../validations/payment-voucher.validation.js';
+import { pvSourceBody, readVendorInvoiceBody } from '../validations/payment-voucher.validation.js';
 const id = (res: Parameters<RequestHandler>[1]) => validated(res, pvParams, 'params').id;
 export const purchaseMasters: RequestHandler = async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
@@ -42,6 +43,9 @@ export const retryPurchase: RequestHandler = async (req, res) => {
 export const snapshot: RequestHandler = async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.json(await pv.snapshot(req.actor.id));
+};
+export const deleteDraft: RequestHandler = async (req, res) => {
+  res.json(await pv.deleteDraft(req.actor.id, id(res), validated(res, deleteDraftInput)));
 };
 export const create: RequestHandler = async (req, res) => {
   res.status(201).json(await pv.savePV(req.actor.id, validated(res, savePVInput)));
@@ -82,9 +86,25 @@ export const readInvoice: RequestHandler = async (req, res) => {
     res.json(
       await files.storePVFile(
         req.actor.id,
-        validated(res, readVendorInvoiceBody).companyId,
+        validated(res, pvSourceBody).companyId,
         req.file,
         'invoice',
+        validated(res, pvSourceBody).manual === 'true',
+      ),
+    );
+  } finally {
+    completeVendorRead(res);
+  }
+};
+export const uploadAttachment: RequestHandler = async (req, res) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(
+      await files.storePVFile(
+        req.actor.id,
+        validated(res, readVendorInvoiceBody).companyId,
+        req.file,
+        'attachment',
       ),
     );
   } finally {

@@ -1,3 +1,5 @@
+import { removeFailedReceipts } from '../controllers/failed-deletion.controller.js';
+import { receiptDeletion } from '../validations/failed-deletion.validation.js';
 import { Router } from 'express';
 import * as receipts from '../controllers/receipts.controller.js';
 import * as receiptSync from '../controllers/receipt-reconciliation.controller.js';
@@ -27,6 +29,12 @@ import {
 } from '../validations/receipts.validation.js';
 
 export const receiptsRouter = Router();
+receiptsRouter.post(
+  '/failed/delete',
+  requireMenu('recap.receipts'),
+  validate({ body: receiptDeletion }),
+  removeFailedReceipts,
+);
 receiptsRouter.get(
   '/accurate-sync/targets',
   requireMenu('recap.receipts'),

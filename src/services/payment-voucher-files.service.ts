@@ -29,17 +29,18 @@ export async function storePVFile(
   actorId: string,
   companyId: string,
   file: Express.Multer.File | undefined,
-  purpose: 'invoice' | 'payment',
+  purpose: 'invoice' | 'attachment' | 'payment',
+  manual = false,
 ) {
   if (!file?.buffer.length || file.buffer.length > 10 * 1024 * 1024)
     throw new HttpError(422, 'Pilih dokumen maksimal 10 MB.');
   const env = await environment();
   const actor = actorFrom(env, actorId);
-  requirePVMenu(actor, purpose === 'invoice' ? 'pvRequests' : 'pvPayments');
-  personFor(env, actorId, purpose === 'invoice' ? 'requester' : 'services', companyId);
+  requirePVMenu(actor, purpose !== 'payment' ? 'pvRequests' : 'pvPayments');
+  personFor(env, actorId, purpose !== 'payment' ? 'requester' : 'services', companyId);
   const contentType = mime(file.buffer);
   let reading: Awaited<ReturnType<typeof readVendorInvoice>> | undefined;
-  if (purpose === 'invoice') {
+  if (purpose === 'invoice' && !manual) {
     try {
       reading = await readVendorInvoice(file.buffer);
     } catch (error) {
@@ -74,13 +75,13 @@ export async function storePVFile(
       await repo.lock(tx);
       await lockActorAccess(
         actorId,
-        purpose === 'invoice' ? 'recap.pvRequests' : 'recap.pvPayments',
+        purpose !== 'payment' ? 'recap.pvRequests' : 'recap.pvPayments',
         tx,
       );
       const latest = await environment(tx);
       const account = actorFrom(latest, actorId);
-      requirePVMenu(account, purpose === 'invoice' ? 'pvRequests' : 'pvPayments');
-      personFor(latest, actorId, purpose === 'invoice' ? 'requester' : 'services', companyId);
+      requirePVMenu(account, purpose !== 'payment' ? 'pvRequests' : 'pvPayments');
+      personFor(latest, actorId, purpose !== 'payment' ? 'requester' : 'services', companyId);
       await repo.insertFile(
         {
           id,
@@ -99,7 +100,12 @@ export async function storePVFile(
     await unlink(filePath).catch(() => {});
     throw error;
   }
-  return { sourceId: id, name: file.originalname.slice(0, 255), ...(reading ?? {}) };
+  return {
+    sourceId: id,
+    name: file.originalname.slice(0, 255),
+    ...(purpose === 'attachment' ? { size: file.buffer.length } : {}),
+    ...(reading ?? {}),
+  };
 }
 export async function downloadPVFile(actorId: string, id: string) {
   const file = await repo.file(id);
@@ -112,13 +118,15 @@ export async function downloadPVFile(actorId: string, id: string) {
     const voucher = records.vouchers.find((item) => item.id === file.documentId);
     const list = records.lists.find((item) => item.id === file.documentId);
     allowed = voucher
-      ? canSeeVoucher(env, actor, voucher, records.lists)
+      ? canSeeVoucher(env, actor, voucher, records.lists) &&
+        (file.purpose !== 'attachment' ||
+          !!voucher.attachments?.some((item) => item.sourceId === id))
       : list
         ? canSeeList(env, actor, list)
         : false;
   } else if (allowed) {
-    requirePVMenu(actor, file.purpose === 'invoice' ? 'pvRequests' : 'pvPayments');
-    personFor(env, actorId, file.purpose === 'invoice' ? 'requester' : 'services', file.companyId);
+    requirePVMenu(actor, file.purpose !== 'payment' ? 'pvRequests' : 'pvPayments');
+    personFor(env, actorId, file.purpose !== 'payment' ? 'requester' : 'services', file.companyId);
   }
   if (!allowed) throw new HttpError(403, 'Anda tidak memiliki akses ke dokumen ini.');
   if (!/^[a-f0-9-]{36}$/i.test(file.id)) throw new HttpError(404, 'Dokumen tidak valid.');

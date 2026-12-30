@@ -23,6 +23,7 @@ export type VoucherDraft = {
   approvalJobTitles?: ApprovalTitles;
   companyId: string;
   department: string;
+  attachments?: Voucher['attachments'];
   invoices: InvoiceLine[];
   paymentType: 'bank' | 'cash';
   paidTo: { name: string; bank: string; accountNumber: string };
@@ -75,8 +76,9 @@ export function saveVoucher(
   const invoices = draft.invoices.map((line) => ({
     ...line,
     currency: currencyOf(line),
-    vendor: line.vendor.trim(),
-    invoiceNumber: line.invoiceNumber.trim(),
+    vendor: line.vendor.trim() || (submit ? draft.paidTo.name.trim() : ''),
+    invoiceNumber:
+      line.invoiceNumber.trim() || (submit ? draft.purchaseHeader?.formNumber.trim() : '') || '',
     description: line.description.trim(),
   }));
   if (new Set(invoices.map((line) => line.id)).size !== invoices.length)
@@ -86,19 +88,16 @@ export function saveVoucher(
       submit &&
       (!line.vendor ||
         !line.invoiceNumber ||
-        !line.description ||
-        !line.fileName ||
+        (!line.manualEntry && !line.fileName) ||
         !/^\d{4}-\d{2}-\d{2}$/.test(line.date) ||
-        !/^\d{4}-\d{2}-\d{2}$/.test(line.dueDate) ||
         !Number.isFinite(Date.parse(line.date)) ||
-        !Number.isFinite(Date.parse(line.dueDate)))
+        (line.dueDate &&
+          (!/^\d{4}-\d{2}-\d{2}$/.test(line.dueDate) ||
+            !Number.isFinite(Date.parse(line.dueDate)))))
     )
-      throw new Error(
-        `Lengkapi vendor, nomor, tanggal, deskripsi, dan dokumen invoice ${index + 1}.`,
-      );
+      throw new Error(`Lengkapi vendor, nomor, tanggal, dan dokumen invoice ${index + 1}.`);
     if (
       ![line.subtotal, line.tax].every((value) => validAmount(value, currency) && value >= 0) ||
-      (submit && line.subtotal + line.tax <= 0) ||
       line.items?.some((item) => !validAmount(item.amount, currency))
     )
       throw new Error(`Periksa nominal sesuai mata uang pada invoice ${index + 1}.`);
@@ -164,7 +163,11 @@ export function saveVoucher(
   if (draft.jobTitle?.trim() && !draft.approvalJobTitles?.requester)
     titles.requester = draft.jobTitle.trim();
   const voucher: Voucher = {
-    purchaseHeader: draft.purchaseHeader ?? previous?.purchaseHeader,
+    attachments: draft.attachments ?? previous?.attachments,
+    purchaseHeader:
+      submit && draft.purchaseHeader && !draft.purchaseHeader.invoiceNumber.trim()
+        ? { ...draft.purchaseHeader, invoiceNumber: first.invoiceNumber }
+        : (draft.purchaseHeader ?? previous?.purchaseHeader),
     approvalJobTitles: titles,
     ...first,
     ...totals,

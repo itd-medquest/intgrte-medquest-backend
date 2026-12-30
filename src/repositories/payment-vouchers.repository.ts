@@ -24,8 +24,18 @@ export async function lock(context: DbExecutor) {
     .for('update');
 }
 export const assignments = (context: DbExecutor = db) => context.select().from(pvAssignments);
+const activeDocument = sql`JSON_EXTRACT(${pvDocuments.payload}, '$.deletedAt') IS NULL`;
+export const voucherCounters = (year: number) =>
+  db
+    .select()
+    .from(pvCounters)
+    .where(eq(pvCounters.kind, 'voucher:' + year));
 export const documents = (context: DbExecutor = db) =>
-  context.select().from(pvDocuments).orderBy(asc(pvDocuments.createdAt), asc(pvDocuments.id));
+  context
+    .select()
+    .from(pvDocuments)
+    .where(activeDocument)
+    .orderBy(asc(pvDocuments.createdAt), asc(pvDocuments.id));
 export const purchaseCandidates = (context: DbExecutor) =>
   context
     .select()
@@ -36,15 +46,20 @@ export const purchaseCandidates = (context: DbExecutor) =>
     .orderBy(asc(pvDocuments.createdAt), asc(pvDocuments.id))
     .limit(20);
 export const document = (id: string, context: DbExecutor = db) =>
-  context.query.pvDocuments.findFirst({ where: eq(pvDocuments.id, id) });
+  context.query.pvDocuments.findFirst({ where: and(activeDocument, eq(pvDocuments.id, id)) });
 export const documentsByIds = (ids: string[], context: DbExecutor = db) =>
   ids.length
-    ? context.select().from(pvDocuments).where(inArray(pvDocuments.id, ids))
+    ? context
+        .select()
+        .from(pvDocuments)
+        .where(and(activeDocument, inArray(pvDocuments.id, ids)))
     : Promise.resolve([]);
 export const file = (id: string, context: DbExecutor = db) =>
   context.query.pvFiles.findFirst({ where: eq(pvFiles.id, id) });
 export const files = (ids: string[], context: DbExecutor) =>
-  ids.length ? context.select().from(pvFiles).where(inArray(pvFiles.id, ids)) : Promise.resolve([]);
+  ids.length
+    ? context.select().from(pvFiles).where(inArray(pvFiles.id, ids)).for('update')
+    : Promise.resolve([]);
 export const insertFile = (value: typeof pvFiles.$inferInsert, context: DbExecutor) =>
   context.insert(pvFiles).values(value);
 export const attachFiles = (ids: string[], documentId: string, context: DbExecutor) =>

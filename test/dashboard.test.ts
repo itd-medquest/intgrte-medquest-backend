@@ -68,7 +68,7 @@ async function fixture(options: {
   await db.insert(importRows).values({ id: rowId, batchId, fileId, position: 1, candidate, status: options.syncStatus ? 'QUEUED' : 'REVIEW', invoiceId: options.syncStatus ? id : null });
   return { id, rowId, fileId, batchId, branchId, candidate };
 }
-const report = (branch: string) => getDashboard(invoiceFiltersSchema.parse({ branch, days: 30 }), now);
+const report = (branch: string) => getDashboard(invoiceFiltersSchema.parse({ branch, days: 30 }), { role: 'finance' }, now);
 
 async function receipt(source: Awaited<ReturnType<typeof fixture>>, status: string, options: { amount?: number; sequence?: number; simulation?: boolean } = {}) {
   const group = receiptSourceGroups(source.candidate.payments)[0];
@@ -149,6 +149,20 @@ test('eligible payment sources not yet reviewed count as waiting receipts withou
   assert.equal(result.summary.total, 2);
   assert.equal(result.summary.invoices, 1);
   assert.equal(result.summary.receipts, 1);
+  const scoped = (menus: ('imports' | 'receipts')[]) =>
+    getDashboard(invoiceFiltersSchema.parse({ branch: source.branchId, days: 30 }),
+      { role: 'employee', access: [{ workspace: 'recap', menus: ['dashboard', ...menus] }] }, now);
+  const receipts = await scoped(['receipts']);
+  assert.equal(receipts.summary.total, 1);
+  assert.equal(receipts.summary.invoices, 0);
+  assert.deepEqual(receipts.recent, []);
+  assert.equal(receipts.health.completed, 0);
+  const invoices = await scoped(['imports']);
+  assert.equal(invoices.summary.total, 1);
+  assert.equal(invoices.summary.receipts, 0);
+  const empty = await scoped([]);
+  assert.equal(empty.summary.total, 0);
+  assert.deepEqual(empty.recent, []);
   assert.equal(result.summary.pending, 1);
   assert.equal(result.rate, 100);
   assert.equal((await db.select().from(accurateReceipts)).length, 0);

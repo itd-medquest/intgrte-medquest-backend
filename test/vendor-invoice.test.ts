@@ -563,3 +563,167 @@ test('multiple accounts of the same bank and inline bank choices remain separate
     );
   }
 });
+
+test('scanned TAGIHAN separates the issuer, service period, signature date and repeated rupiah total', () => {
+  const page: PdfPage = {
+    width: 600,
+    extraction: 'ocr',
+    confidence: 52,
+    tokens: [
+      token('TAGIHAN', 230, 530),
+      token('PT. ETOS INDONUSA', 460, 530),
+      token('ABC/12345.F/X1/2026', 200, 480),
+      token('PT CUSTOMER', 10, 410),
+      token('Rp, 555.000', 250, 410),
+      token('01234567890123456', 430, 410),
+      token('Service Pengendalian Serangga & Tikus Periode 01 November 2026', 20, 300),
+      token('24 November 2026', 430, 90),
+    ],
+  };
+  const read = (amount: string) =>
+    parseVendorInvoices([{ ...page, tokens: [...page.tokens, token(amount, 510, 280)] }])[0];
+  const invoice = read('Rp, 555.000');
+  assert.equal(invoice.vendor, 'PT. ETOS INDONUSA');
+  assert.equal(invoice.invoiceNumber, 'ABC/12345.F/XI/2026');
+  assert.equal(invoice.date, '2026-11-24');
+  assert.equal(invoice.dueDate, '');
+  assert.equal(invoice.paidTo.accountNumber, '');
+  assert.equal(invoice.description, 'Service Pengendalian Serangga & Tikus');
+  assert.equal(invoice.subtotal, 555000);
+  assert.ok(invoice.reading.warnings.some((w) => w.includes('PPN')));
+  const mismatch = read('Rp, 556.000');
+  assert.equal(mismatch.subtotal, 0);
+  assert.ok(mismatch.reading.warnings.some((w) => w.includes('dicocokkan')));
+});
+
+test('adaptive OCR keeps one complete reading, flags disagreements and preserves separate invoices', () => {
+  const draft = { ...example('INV-100'), extraction: 'ocr' as const, confidence: 51 };
+  const alternative = { ...example('INV-101'), confidence: 91 };
+  const [first, second] = parseVendorInvoices([
+    {
+      ...draft,
+      alternatives: [{ confidence: 98, tokens: [token('CV EMPTY', 30, 700)] }, alternative],
+    },
+    example('INV-102'),
+  ]);
+  assert.equal(first.invoiceNumber, 'INV-101');
+  assert.equal(first.reading.confidence, 91);
+  assert.ok(
+    first.reading.warnings.some(
+      (w) => w.includes('berbeda') && w.includes('vendor') && w.includes('nomor invoice'),
+    ),
+  );
+  assert.equal(second.invoiceNumber, 'INV-102');
+  assert.deepEqual(second.reading.warnings, []);
+  const [fallback] = parseVendorInvoices([
+    { ...draft, alternatives: [{ confidence: 99, tokens: [token('Total: Rp 999.000', 30, 400)] }] },
+  ]);
+  assert.equal(fallback.invoiceNumber, 'INV-100');
+  assert.equal(fallback.subtotal, 1000000);
+  assert.ok(fallback.reading.warnings.some((w) => w.includes('nominal') && w.includes('berbeda')));
+});
+
+test('OCR accepts an issuer next to the heading and fields separated by wide gaps', () => {
+  const [invoice] = parseVendorInvoices([
+    {
+      width: 600,
+      extraction: 'ocr',
+      confidence: 90,
+      tokens: [
+        token('INVOICE', 10, 700),
+        token('CV BERKAH', 435, 700),
+        token('No. Faktur:', 20, 640),
+        token('BK-275', 185, 640),
+        token('Tanggal:', 20, 610),
+        token('12 Mei 2026', 185, 610),
+        token('Keterangan', 30, 500),
+        token('Nilai', 455, 500),
+        token('Sewa kantor', 30, 465),
+        token('800.000', 455, 465),
+        token('Total:', 30, 410),
+        token('Rp 800.000', 455, 410),
+      ],
+    },
+  ]);
+  assert.equal(invoice.vendor, 'CV BERKAH');
+  assert.equal(invoice.invoiceNumber, 'BK-275');
+  assert.equal(invoice.date, '2026-05-12');
+  assert.equal(invoice.description, 'Sewa kantor');
+  assert.equal(invoice.subtotal, 800000);
+});
+
+test(
+  'low contrast, noisy, tilted scans from another vendor are recoverable',
+  { timeout: 120000 },
+  async () => {
+    const canvas = createCanvas(900, 740);
+    const g = canvas.getContext('2d');
+    g.fillStyle = '#eee';
+    g.fillRect(0, 0, 900, 740);
+    g.fillStyle = 'rgb(192,192,192)';
+    g.font = '24px Arial';
+    g.translate(450, 370);
+    g.rotate((-4 * Math.PI) / 180);
+    g.translate(-450, -370);
+    [
+      'CV ALFA SENTOSA',
+      'Invoice No: INV-7788',
+      'Tanggal: 14 Desember 2026',
+      'Jatuh tempo: 25 Desember 2026',
+      'Deskripsi: Sewa ruang',
+      'Subtotal: Rp 500.000',
+      'PPN: Rp 55.000',
+      'Total: Rp 555.000',
+    ].forEach((line, index) => g.fillText(line, 80, 90 + index * 70));
+    const image = g.getImageData(0, 0, 900, 740);
+    let seed = 37;
+    for (let i = 0; i < image.data.length; i += 4) {
+      seed = (seed * 16807) % 2147483647;
+      const noise = 45 * (seed / 2147483647 - 0.5);
+      for (let k = 0; k < 3; k++) image.data[i + k] += noise;
+    }
+    g.putImageData(image, 0, 0);
+    const [invoice] = (await readVendorInvoice(canvas.toBuffer('image/png'))).invoices;
+    assert.equal(invoice.vendor, 'CV ALFA SENTOSA');
+    assert.equal(invoice.invoiceNumber, 'INV-7788');
+    assert.equal(invoice.date, '2026-12-14');
+    assert.equal(invoice.subtotal, 500000);
+    assert.equal(invoice.tax, 55000);
+    assert.equal(invoice.description, 'Sewa ruang');
+  },
+);
+
+test('clear scans stay on the fast path, missing or unreliable digits trigger a retry', async () => {
+  const { needsRetry } = await import('../scripts/vendor-scan.mjs');
+  const tokens = 'Invoice No: INV-2026 Tanggal: 14 Desember 2026 Total: Rp 500.000'
+    .split(' ')
+    .map((text) => ({ text, confidence: 95 }));
+  assert.equal(needsRetry({ tokens, confidence: 95 }), false);
+  assert.equal(needsRetry({ tokens: [], confidence: 95 }), true);
+  assert.equal(needsRetry({ tokens: tokens.slice(0, 7), confidence: 95 }), true);
+  assert.equal(
+    needsRetry({
+      tokens: tokens.map((t) => ({ ...t, confidence: /\d/.test(t.text) ? 30 : 95 })),
+      confidence: 87,
+    }),
+    true,
+  );
+});
+
+test('printed totals that reconcile outrank a conflicting nominal with higher OCR confidence', () => {
+  const original = example();
+  const [invoice] = parseVendorInvoices([
+    {
+      ...original,
+      extraction: 'ocr',
+      confidence: 80,
+      tokens: original.tokens.map((t) =>
+        t.text === 'Total: Rp 1.000.000' ? { ...t, text: 'Total: Rp 7.000.000' } : t,
+      ),
+      alternatives: [{ tokens: original.tokens, confidence: 64 }],
+    },
+  ]);
+  assert.equal(invoice.subtotal, 1000000);
+  assert.equal(invoice.reading.confidence, 64);
+  assert.ok(invoice.reading.warnings.some((w) => w.includes('berbeda') && w.includes('nominal')));
+});

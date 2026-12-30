@@ -55,3 +55,8 @@ export function customerRequestsForName(databaseId: string, name: string, contex
       ),
     );
 }
+
+export function deletedReceiptSources(context: DbExecutor = db) {
+  return context.select({id:auditLogs.entityId, action:auditLogs.action}).from(auditLogs)
+    .where(sql`${auditLogs.action} in ('receipt.failed.delete.live', 'receipt.failed.delete.simulation')`);
+}

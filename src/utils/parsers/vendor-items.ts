@@ -3,8 +3,8 @@ import type { InvoiceItem } from '../../types/payment-voucher.types.js';
 import type { VendorRow } from './vendor-layout.js';
 import { tailAmount } from './vendor-amount.js';
 
-const descriptionLabel = /^(?:item|description|deskripsi|uraian|nama barang|rincian)$/i;
-const monetaryLabel = /^(?:amount|harga|price|total(?:\s*price)?|jumlah)$/i;
+const descriptionLabel = /^(?:item|description|deskripsi|uraian|nama barang|rincian|keterangan)$/i;
+const monetaryLabel = /^(?:amount|harga|price|total(?:\s*price)?|jumlah|nilai)$/i;
 const clean = (value: string) => value.replace(/^[\s:;#|]+|[\s|]+$/g, '').trim();
 
 /** Keep wrapped item text with its printed extended amount, never the unit price or Qty. */
@@ -30,20 +30,23 @@ export function vendorTableItems(pages: VendorRow[][], currency: Currency = 'IDR
   for (const input of pages) {
     const header = input.find(
       (row) =>
-        /\b(?:item|description|deskripsi|uraian|nama barang|rincian)\b/i.test(row.text) &&
-        /\b(?:qty|quantity|jumlah|amount|harga|price|total)\b/i.test(row.text),
+        /\b(?:item|description|deskripsi|uraian|nama barang|rincian|keterangan)\b/i.test(
+          row.text,
+        ) && /\b(?:qty|quantity|jumlah|amount|harga|price|total|nilai)\b/i.test(row.text),
     );
     const label = header?.tokens.find((token) => descriptionLabel.test(token.text));
     if (!header || !label) continue;
     const following = header.tokens.find(
       (token) =>
         token.x > label.x + (label.width ?? 0) + 3 &&
-        /^(?:No|Qty|Quantity|Jumlah|Unit|Amount|Harga|Price|Total)$/i.test(token.text),
+        /^(?:No|Qty|Quantity|Jumlah|Unit|Amount|Harga|Price|Total|Nilai)$/i.test(token.text),
     );
     const preceding = header.tokens.filter((token) => token.x < label.x).at(-1);
     const bottom = input.find(
       (row) =>
-        row.y < header.y && /\b(?:sub\s*total|grand\s*total|DPP|balance\s*due)\b/i.test(row.text),
+        row.y < header.y &&
+        (/\b(?:sub\s*total|grand\s*total|DPP|balance\s*due)\b/i.test(row.text) ||
+          /^(?:total|ppn|vat)\b/i.test(row.text)),
     );
     const body = input.filter((row) => row.y < header.y - 3 && row.y > (bottom?.y ?? -Infinity));
     const textStarts = body.flatMap((row) =>

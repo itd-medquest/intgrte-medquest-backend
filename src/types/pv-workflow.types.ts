@@ -84,6 +84,7 @@ export type InvoiceLine = {
   tax: number;
   items?: InvoiceItem[];
   fileName: string;
+  manualEntry?: boolean;
   sourceId?: string;
   sourceKind: 'manual';
   paymentAccounts?: { name: string; bank: string; accountNumber: string }[];
@@ -143,6 +144,8 @@ export type Voucher = {
   createdAt: string;
   approvalFlow?: 'checked-first' | 'checked-last';
   /** Template and original invoice fields. */
+  attachments?: { sourceId: string; name: string; size: number }[];
+  deletedAt?: string;
   invoices?: InvoiceLine[];
   referenceNumber?: string;
   referenceYear?: number;

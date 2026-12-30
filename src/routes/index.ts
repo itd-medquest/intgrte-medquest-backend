@@ -66,6 +66,12 @@ apiRouter.post(
   settings.updateBranch,
 );
 apiRouter.get(
+  '/dashboard/payment-vouchers',
+  requireMenu('recap.dashboard'),
+  requireMenu('recap.pvRequests', 'recap.pvLists', 'recap.pvPayments'),
+  dashboard.paymentVouchers,
+);
+apiRouter.get(
   '/dashboard',
   requireMenu('recap.dashboard'),
   validate({ query: invoiceFiltersSchema }),

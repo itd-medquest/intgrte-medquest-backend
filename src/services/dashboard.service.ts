@@ -6,15 +6,71 @@ import type { DashboardDocument, DashboardState } from '../types/dashboard.types
 import { dashboardDay, dashboardPeriod, groupDashboardInvoices, invoiceDocument, summarizeDashboard } from '../utils/dashboard-metrics.js';
 import { accurateConnection } from './accurate-connection.service.js';
 import { receiptOverviewRows } from './receipts.service.js';
+import { hasMenu } from '../config/access.js';
 
-export async function getDashboard(filters: InvoiceFilters, asOf = new Date()) {
+import { state } from './payment-voucher.service.js';
+import { environment, ownDirectory, canSeeList, canSeeVoucher } from './payment-voucher-access.service.js';
+import type { Actor } from '../types/express.js';
+
+export async function voucherCounts(actor: Actor) {
+  const [env, records] = await Promise.all([environment(), state()]);
+  const directory = ownDirectory(env, actor);
+  const assigned = (role: 'finance' | 'services', company: string) =>
+    directory.some(person => person.role === role && person.companyIds.includes(company));
+  const visible = hasMenu(actor, 'recap.pvLists') || hasMenu(actor, 'recap.pvPayments')
+    ? records.lists.filter(list => canSeeList(env, actor, list))
+    : [];
+  const requests = hasMenu(actor, 'recap.pvRequests')
+    ? records.vouchers.filter(voucher =>
+        directory.some(person => person.companyIds.includes(voucher.companyId)) &&
+        canSeeVoucher(env, actor, voucher, records.lists))
+    : undefined;
+  const lists = hasMenu(actor, 'recap.pvLists')
+    ? visible.filter(list => assigned('finance', list.companyId))
+    : undefined;
+  const payments = hasMenu(actor, 'recap.pvPayments')
+    ? visible.filter(list => assigned('services', list.companyId) &&
+        (list.status === 'processing' || list.status === 'done'))
+    : undefined;
+  const count = (rows: readonly { status: string }[], ...statuses: string[]) =>
+    rows.filter(row => statuses.includes(row.status)).length;
+  return {
+    requests: requests?.length,
+    requestStatus: requests && {
+      draft: count(requests, 'draft'),
+      waiting: count(requests, 'head', 'director', 'checker'),
+      ready: count(requests, 'ready'),
+      returned: count(requests, 'returned'),
+    },
+    lists: lists && count(lists, 'approval'),
+    listStatus: lists && {
+      draft: count(lists, 'draft'),
+      processing: count(lists, 'processing'),
+      done: count(lists, 'done'),
+      returned: count(lists, 'returned'),
+    },
+    payments: payments && count(payments, 'processing'),
+    paymentStatus: payments && { done: count(payments, 'done') },
+  };
+}
+
+export async function getDashboard(filters: InvoiceFilters, actor: Pick<Actor, 'role' | 'access'>, asOf = new Date()) {
+  const invoices = hasMenu(actor, 'recap.imports');
+  const receipts = hasMenu(actor, 'recap.receipts');
+  if (!invoices && !receipts) {
+    return {
+      ...summarizeDashboard([]),
+      period: { ...dashboardPeriod(filters.days, asOf), invoiceBasis: 'upload', receiptBasis: 'payment', timeZone: 'Asia/Jakarta' },
+      recent: [],
+    };
+  }
   return withTransaction(async (tx) => {
     const [rows, receiptRows, branch] = await Promise.all([
-      dashboard.invoiceRows(filters.branch, tx), receiptOverviewRows(tx),
+      dashboard.invoiceRows(filters.branch, tx), receipts ? receiptOverviewRows(tx) : [],
       filters.branch ? findById(filters.branch, tx) : undefined,
     ]);
     const period = dashboardPeriod(filters.days, asOf);
-    const groups = groupDashboardInvoices(rows);
+    const groups = invoices ? groupDashboardInvoices(rows) : [];
     const visibleInvoiceIds = new Set(rows.flatMap((row) => row.invoice ? [row.invoice.id] : []));
     const documents = groups.flatMap((group) => {
       const document = invoiceDocument(group, period);

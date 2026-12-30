@@ -18,8 +18,9 @@ Object.assign(process.env, {
 });
 const { app } = await import('../src/app.js');
 const { db, closeDb } = await import('../src/db/index.js');
-const { user, account, branches, integrationConfigs, accurateDestinations } =
-  await import('../src/db/schema/index.js');
+const { user, account, branches, integrationConfigs, accurateDestinations } = await import(
+  '../src/db/schema/index.js'
+);
 const { migrate } = await import('../src/db/migrate.js');
 const { encrypt } = await import('../src/utils/encryption.js');
 const { hashPassword } = await import('better-auth/crypto');
@@ -39,6 +40,8 @@ const remote = new Map<
   }
 >();
 const payloads: URLSearchParams[] = [];
+let expenseDate = '';
+let expenseRecord: Record<string, unknown> | undefined;
 let rejectSave = false,
   timeoutSave = false;
 const json = (value: unknown, status = 200) =>
@@ -50,6 +53,48 @@ globalThis.fetch = async (input, init) => {
     return json({
       s: true,
       d: { database: { id: 999, name: 'Synthetic', host: 'https://public.accurate.id' } },
+    });
+  if (url.pathname.endsWith('/other-payment/save.do')) {
+    payloads.push(new URLSearchParams(String(init?.body)));
+    return json({ s: true, r: { id: 902 } });
+  }
+  if (url.pathname.endsWith('/other-payment/detail.do')) {
+    const body = payloads.at(-1)!;
+    return json({
+      s: true,
+      d: {
+        id: 902,
+        number: 'PAY-902',
+        branchId: body.get('branchId'),
+        description: body.get('description'),
+        transDate: '28/10/2026',
+        bank: { no: '110001', currency: { code: 'IDR' } },
+        payee: 'Staff',
+        amount: 400000,
+      },
+    });
+  }
+  if (url.pathname.endsWith('/expense/list.do')) return json({ s: true, d: [] });
+  if (url.pathname.endsWith('/expense/save.do')) {
+    const body = new URLSearchParams(String(init?.body));
+    payloads.push(body);
+    expenseRecord = {
+      id: 901,
+      number: body.get('number') ?? 'AUTO-902',
+      description: body.get('description'),
+      branchId: body.get('branchId'),
+      currencyCode: 'IDR',
+      transDate: body.get('transDate'),
+      dueDate: body.get('dueDate'),
+      expensePayableNo: body.get('expensePayableNo'),
+      totalAmount: Number(body.get('detailAccount[0].amount')),
+    };
+    return json({ s: true, r: { id: 901 } });
+  }
+  if (url.pathname.endsWith('/expense/detail.do'))
+    return json({
+      s: true,
+      d: { ...expenseRecord, ...(expenseDate ? { transDate: expenseDate } : {}) },
     });
   if (url.pathname.endsWith('/purchase-invoice/list.do')) {
     const row = remote.get(url.searchParams.get('filter.number.val') ?? '');
@@ -64,7 +109,15 @@ globalThis.fetch = async (input, init) => {
     const body = new URLSearchParams(String(init?.body));
     payloads.push(body);
     if (rejectSave) return json({ s: false, d: 'Pengiriman ditolak oleh fixture Accurate.' }, 400);
-    const number = body.get('number')!;
+    const number = body.get('number') ?? 'PI-AUTO-01';
+    if (
+      body.get('billNumber') === 'INV-ATTR' &&
+      payloads.filter((item) => item.get('billNumber') === 'INV-ATTR').length === 1
+    )
+      return json({
+        s: false,
+        d: ['Atribut Angka 1 : Angka 1 harus diisi', 'Atribut Tanggal 1 : Tanggal 1 harus diisi'],
+      });
     let total = 0;
     for (let i = 0; body.has(`detailItem[${i}].itemNo`); i++)
       total +=
@@ -82,6 +135,9 @@ globalThis.fetch = async (input, init) => {
       currency: { code: body.get('currencyCode')! },
       transDate: body.get('transDate')!,
       totalAmount: total,
+      description: body.get('description'),
+      numericField1: body.get('numericField1'),
+      dateField1: body.get('dateField1'),
     };
     remote.set(number, row);
     if (timeoutSave) throw new Error('Synthetic connection lost after commit');
@@ -97,6 +153,7 @@ globalThis.fetch = async (input, init) => {
       : url.pathname.includes('/glaccount/')
         ? [
             { id: 30, no: '125002', name: 'VAT NIS' },
+            { id: 32, no: '110001', name: 'Bank', accountType: 'CASH_BANK', currencyCode: 'IDR' },
             { id: 31, no: '210001', name: 'PPh 23' },
           ]
         : [
@@ -609,4 +666,201 @@ test('Checked by can add/remove rows and edit signed expenses; PV totals update 
   assert.equal(delivered.purchaseSync?.status, 'synced');
   assert.equal(payloads.at(-1)!.get('detailExpense[1].expenseAmount'), '-20000');
   assert.equal(payloads.at(-1)!.get('detailItem[1].detailName'), 'Jasa tambahan');
+});
+
+test('cash payment checks the bank and posts an advance to other-payment only', async () => {
+  const voucher = await create('INV-CASH');
+  const path = `/payment-vouchers/vouchers/${voucher.id}/purchase`;
+  const body = {
+    commandId: randomUUID(),
+    version: voucher.version,
+    expectedRevision: 0,
+    review: {
+      ...voucher.purchaseHeader!,
+      destination: 'payment',
+      automatic: true,
+      bankId: '32',
+      payee: 'Staff',
+      vendorId: '',
+      date: '2026-10-28',
+
+      lines: [
+        {
+          rowId: 'fee',
+          kind: 'expense',
+          description: 'Fee',
+          masterId: '30',
+          amount: 400000,
+          quantity: 0,
+          unitPrice: 0,
+          discount: 0,
+          unitName: '',
+        },
+      ],
+    },
+  };
+  await request(path, 'checker', 'POST', {
+    ...body,
+    commandId: randomUUID(),
+    review: { ...body.review, bankId: '31' },
+  }).then((r) => assert.equal(r.status, 422));
+  await ok(await request(path, 'checker', 'POST', body));
+  const current = async () => (await snapshot()).vouchers.find((row) => row.id === voucher.id)!;
+  const saved = await current();
+  assert.deepEqual(saved.invoices, voucher.invoices);
+  assert.equal(saved.tax, 0);
+  assert.equal(saved.subtotal, 400000);
+  assert.equal(saved.purchaseReview?.approvedTotal, voucher.total);
+
+  await ok(await approve(saved, 'checker'));
+
+  await processOnePurchase();
+  const payload = payloads.at(-1)!;
+  assert.equal(payload.get('bankNo'), '110001');
+  assert.equal(payload.get('payee'), 'Staff');
+  assert.equal(payload.get('detailAccount[0].amount'), '400000');
+  assert.equal(payload.get('detailAccount[0].accountNo'), '125002');
+  assert.equal(payload.has('expensePayableNo'), false);
+  assert.equal(payload.has('vendorNo'), false);
+  assert.equal((await current()).purchaseSync?.status, 'synced');
+});
+test('expense uses the checked date and accounts, records differences, and reconciles by ID without reposting', async () => {
+  const voucher = await create('INV-EXP');
+  const path = `/payment-vouchers/vouchers/${voucher.id}/purchase`;
+  const body = {
+    commandId: randomUUID(),
+    version: voucher.version,
+    expectedRevision: 0,
+    review: {
+      ...voucher.purchaseHeader!,
+      destination: 'expense',
+      automatic: true,
+      payableId: '31',
+      vendorId: '',
+      date: '2026-10-28',
+      dueDate: '2026-11-28',
+      lines: [
+        {
+          rowId: 'fee',
+          kind: 'expense',
+          description: 'Fee',
+          masterId: '30',
+          amount: 400000,
+          quantity: 0,
+          unitPrice: 0,
+          discount: 0,
+          unitName: '',
+        },
+      ],
+    },
+  };
+  await ok(await request(path, 'checker', 'POST', body));
+  const current = async () => (await snapshot()).vouchers.find((row) => row.id === voucher.id)!;
+  const saved = await current();
+  assert.deepEqual(saved.invoices, voucher.invoices);
+  assert.equal(saved.tax, 0);
+  assert.equal(saved.subtotal, 400000);
+  assert.equal(saved.purchaseReview?.approvedTotal, voucher.total);
+  assert.equal(saved.purchaseReview?.findings?.length, 4);
+  await ok(await approve(saved, 'checker'));
+  const count = payloads.length;
+  expenseDate = '06/10/2026';
+  await processOnePurchase();
+  const payload = payloads.at(-1)!;
+  assert.equal(payload.get('transDate'), '28/10/2026');
+  assert.equal(payload.get('dueDate'), '28/11/2026');
+  assert.equal(payload.get('expensePayableNo'), '210001');
+  assert.equal(payload.get('detailAccount[0].accountNo'), '125002');
+  assert.equal(payload.get('detailAccount[0].expenseName'), 'Fee');
+  assert.equal(payload.has('number'), false);
+  assert.equal(payload.has('vendorNo'), false);
+  assert.equal(payload.has('numericField1'), false);
+  assert.equal(payload.has('dateField1'), false);
+  assert.equal((await current()).purchaseSync?.status, 'uncertain');
+  assert.match((await current()).purchaseSync?.error ?? '', /28.10.2026.*06.10.2026/);
+  expenseDate = '';
+  await ok(
+    await request(path + '/retry', 'checker', 'POST', {
+      commandId: randomUUID(),
+      version: voucher.version,
+    }),
+  );
+  await processOnePurchase();
+  assert.equal((await current()).purchaseSync?.accurateNumber, 'AUTO-902');
+  assert.equal(payloads.length, count + 1);
+  const purchase = await review(await create('INV-MIXED'));
+  await processOnePurchase();
+  await ok(
+    await request('/payment-vouchers/lists', 'admin', 'POST', {
+      commandId: randomUUID(),
+      companyId: 'pt',
+      voucherIds: [voucher.id, purchase.id],
+      fundingBanks: { [voucher.id]: 'BCA', [purchase.id]: 'BCA' },
+      signature: { method: 'qr' },
+      notes: '',
+    }),
+    201,
+  );
+});
+test('number preview only advances a consistent series', async () => {
+  const { estimatePVNumber } = await import('../src/services/integrations/accurate-client.js');
+  assert.equal(
+    estimatePVNumber('077/ER/MPI-A/XI/2026', '076/ER/MPI-A/XI/2026'),
+    '078/ER/MPI-A/XI/2026',
+  );
+  assert.equal(estimatePVNumber('077/ER/MPI-A/XI/2026', '076/PV/MPI-A/XI/2026'), undefined);
+});
+
+test('purchase automatically supplies required fields on initial delivery and retry without editing the review', async () => {
+  const pv = await create('INV-ATTR');
+  const path = `/payment-vouchers/vouchers/${pv.id}/purchase`;
+  const current = async () => (await snapshot()).vouchers.find((row) => row.id === pv.id)!;
+  const reviewInput = {
+    ...pv.purchaseHeader!,
+    vendorId: '10',
+    date: '2026-10-28',
+    automatic: true,
+    lines: purchaseRows(pv).map((row) => ({
+      rowId: row.id,
+      kind: /PPN|PPH/.test(row.description) ? 'expense' : 'item',
+      masterId: row.id === 'vat' ? '30' : row.id === 'pph' ? '31' : '20',
+      quantity: 1,
+      unitPrice: Math.max(0, row.amount ?? 0),
+      unitName: 'PCS',
+      discount: 0,
+    })),
+  };
+  await ok(
+    await request(path, 'checker', 'POST', {
+      commandId: randomUUID(),
+      version: pv.version,
+      expectedRevision: 0,
+      review: reviewInput,
+    }),
+  );
+  await ok(await approve(await current(), 'checker'));
+  await processOnePurchase();
+  const failed = await current();
+  assert.equal(failed.purchaseSync?.status, 'failed');
+  assert.match(failed.purchaseSync?.error ?? '', /Atribut Angka 1/);
+  assert.equal(payloads.at(-1)?.get('numericField1'), '1');
+  assert.equal(payloads.at(-1)?.get('dateField1'), '28/10/2026');
+  await ok(
+    await request(path + '/retry', 'checker', 'POST', {
+      commandId: randomUUID(),
+      version: pv.version,
+    }),
+  );
+  await processOnePurchase();
+  const saved = await current();
+  assert.deepEqual(saved.approvals, failed.approvals);
+  assert.deepEqual(saved.invoices, pv.invoices);
+  assert.equal(saved.purchaseSync?.status, 'synced');
+  assert.equal(saved.purchaseSync?.accurateNumber, 'PI-AUTO-01');
+  const payload = payloads.at(-1)!;
+  assert.equal(payload.get('transDate'), '28/10/2026');
+  assert.equal(payload.get('shipDate'), '28/10/2026');
+  assert.equal(payload.get('numericField1'), '1');
+  assert.equal(payload.get('dateField1'), '28/10/2026');
+  assert.equal(payload.has('number'), false);
 });
